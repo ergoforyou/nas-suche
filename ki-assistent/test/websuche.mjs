@@ -22,5 +22,46 @@ check(s2.quelle === 'Wikipedia' && s2.treffer[0].url.includes('wikipedia.org/wik
 const page = await readPage('https://x.de', { fetchFn: async () => res('<html><head><title>Zoo – Infos</title><script>var a=1</script></head><body><nav>Menü</nav><main><h1>Öffnungszeiten</h1><p>Täglich 9–18 Uhr.</p></main><footer>Impressum</footer></body></html>') });
 check(page.titel === 'Zoo – Infos' && /Öffnungszeiten/.test(page.text) && /9–18/.test(page.text) && !/Menü|Impressum|var a/.test(page.text), 'Seite lesen (ohne Menü, Skripte, Fußzeile)', JSON.stringify(page));
 check(['Such mal im Internet nach dem Zoo', 'Recherchier bitte die Öffnungszeiten', 'Was kostet aktuell ein Liter Diesel?', 'Schau mal nach, wann das Spiel ist'].every(wantsSearch) && !['Wie geht es dir?', 'Erzähl mir einen Witz'].some(wantsSearch), 'Rechercheauftrag erkannt');
+check(
+  ['Kannst du im Internet nachschauen, wann der Weihnachtsmarkt öffnet?', 'Finde heraus, wer der neue Bürgermeister ist', 'Was ist der aktuelle Bitcoin-Kurs', 'Öffnungszeiten vom Baumarkt', 'Wer hat gestern gewonnen', 'Schau mal im Netz, was das kostet'].every(wantsSearch) &&
+    !['Ich suche meinen Schlüssel', 'Wie war dein Tag?'].some(wantsSearch),
+  'Rechercheauftrag: mehr Formulierungen erkannt, Alltagssätze nicht',
+);
+
+// LM Studio mit Werkzeugen: Modell ruft internet_suchen auf, bekommt das Ergebnis und antwortet damit
+{
+  const http = await import('node:http');
+  const OpenAI = require('openai').default;
+  const { chatOpenAI, appTools, LOCAL_TOOLS } = require('../cloud.js');
+  const bodies = [];
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      const body = JSON.parse(b);
+      bodies.push(body);
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const ev = (d) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: d }] })}\n\n`);
+      if (bodies.length === 1) {
+        ev({ tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'internet_suchen', arguments: '' } }] });
+        ev({ tool_calls: [{ index: 0, function: { arguments: '{"suche":"Weihnachtsmarkt Kassel"}' } }] });
+      } else ev({ content: 'Der Weihnachtsmarkt öffnet am 24. November (Quelle: kassel.de).' });
+      res.end('data: [DONE]\n\n');
+    });
+  });
+  await new Promise((r) => srv.listen(0, r));
+  const client = new OpenAI({ baseURL: `http://127.0.0.1:${srv.address().port}/v1`, apiKey: 'lm-studio', maxRetries: 0 });
+  const ran = [];
+  const tools = appTools(async (name, input) => (ran.push([name, input]), { treffer: [{ titel: 'kassel.de', text: 'ab 24.11.' }] }), { desktop: true, privat: true, only: LOCAL_TOOLS });
+  const out = [];
+  await chatOpenAI(client, { model: 'qwen3', messages: [{ role: 'user', content: 'Wann öffnet der Weihnachtsmarkt in Kassel?' }], temperature: 0.7, local: true }, (t, p) => out.push([t, p]), undefined, { clientTools: tools });
+  srv.close();
+  const names = bodies[0].tools.map((t) => t.function.name);
+  check(names.includes('internet_suchen') && names.includes('wetter') && !names.includes('handy_steuern') && names.length <= LOCAL_TOOLS.length, 'LM Studio bekommt die Auswahl an Werkzeugen', names.join(','));
+  check(bodies[0].temperature === 0.7 && !bodies[0].stream_options && !bodies[0].reasoning_effort, 'LM Studio: Temperatur mit, keine Cloud-Optionen');
+  check(ran[0]?.[0] === 'internet_suchen' && ran[0][1].suche === 'Weihnachtsmarkt Kassel', 'Werkzeug ausgeführt', JSON.stringify(ran));
+  check(bodies[1]?.messages.some((m) => m.role === 'tool' && /kassel\.de/.test(m.content)), 'Ergebnis geht ans Modell zurück');
+  check(out.some(([t, p]) => t === 'delta' && /24\. November/.test(p)) && out.at(-1)[0] === 'done' && !out.some(([t]) => t === 'usage'), 'Antwort mit dem Ergebnis, ohne Kostenzählung');
+}
 console.log(failed ? `${failed} Prüfung(en) fehlgeschlagen` : 'Internetsuche: alles in Ordnung');
 process.exit(failed ? 1 : 0);

@@ -74,8 +74,20 @@ async function readPage(url, { fetchFn, max = 6000 } = {}) {
 }
 
 /** Grob: verlangt die Frage eine Recherche im Internet (für Modelle ohne Werkzeuge, z. B. LM Studio)? */
-const RECHERCHE_RE =
-  /\b(such(e|st)? (mal |bitte )?(im internet|online|im netz|im web|nach)|recherchier\w*|google (mal )?|schau (mal |bitte )?(im internet|online|im netz|nach,? (was|wie|wann|wo|ob))|im internet (nach)?schauen|aktuell(e|en|er|es)? (preis|kurs|stand|nachrichten|lage|zahlen)|was kostet (aktuell|gerade|im moment)|öffnungszeiten|neuigkeiten (zu|über|von)|was gibt es neues (zu|über|bei))\b/i;
+const RECHERCHE_RE = new RegExp(
+  [
+    // ausdrücklich: suchen, recherchieren, googeln, nachschauen, herausfinden – im Internet/online/Netz
+    '\\b(such(e|st)?|recherchier\\w*|googl\\w*|schau\\w*|guck\\w*|find(e|est)?|check\\w*|ermittel\\w*)\\b[^.?!]{0,40}\\b(im (internet|netz|web)|online|im browser|bei google)\\b',
+    '\\b(im (internet|netz|web)|online)\\b[^.?!]{0,40}\\b(such\\w*|nachschau\\w*|nachguck\\w*|recherchier\\w*|nachles\\w*|schau\\w*|guck\\w*|find\\w*)',
+    '\\b(recherchier\\w*|recherche (zu|über|nach)|googl\\w*|find(e|est)? (mal |bitte )?(heraus|raus)|such(e|st)? (mal |bitte )?(nach|raus|heraus|mir)|schau (mal |bitte )?nach,? (was|wie|wann|wo|ob|wer|welche))',
+    // aktuelle Dinge, die das Modell nicht wissen kann
+    '\\baktuell(e|en|er|es)? [\\w-]*(preis|preise|kurs|stand|nachrichten|lage|zahlen|version|ergebnis|tabelle|infos?|informationen)',
+    'öffnungszeiten',
+    '\\b(was kostet (aktuell|gerade|im moment|derzeit|heute)|wie (hat|haben|spielte|spielten) .{2,40} gespielt|wer hat (gestern|heute|am wochenende) gewonnen|spielstand|ergebnis(se)? (von|vom|der|des))',
+    '\\b(neuigkeiten|neues|news) (zu|über|von|bei)\\b|\\bwas gibt es neues (zu|über|bei)\\b',
+  ].join('|'),
+  'i',
+);
 const wantsSearch = (text) => RECHERCHE_RE.test(String(text ?? ''));
 
 module.exports = { searchWeb, readPage, parseDdg, wantsSearch };

@@ -4462,8 +4462,10 @@ function fillSettings() {
     $('cClaudeEffort').value = s.claudeEffort;
     $('cClaudeWeb').checked = s.claudeWeb;
   $('cWebSuche').checked = s.webSuche !== false;
+  $('cLmTools').checked = s.lmTools !== false;
     $('cClaudeFiles').checked = s.claudeFiles;
   }
+  $('cLmTools').parentElement.hidden = LOCAL_ONLY || MOBILE;
   toggleProviderFields();
   refreshKeys();
   refreshGoogle();
@@ -7165,7 +7167,7 @@ const webActive = () => !LOCAL_ONLY && state.settings.provider === 'anthropic' &
 const userTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin';
 /** Werkzeuge nur für Claude/ChatGPT, nur wenn verbunden und eingeschaltet. */
 const googleActive = () =>
-  !LOCAL_ONLY && !!state.google?.connected && state.settings.googleUse !== false && ['anthropic', 'openai'].includes(state.settings.provider);
+  !LOCAL_ONLY && !!state.google?.connected && state.settings.googleUse !== false && (['anthropic', 'openai'].includes(state.settings.provider) || lmToolsOn());
 
 async function refreshGoogle() {
   if (LOCAL_ONLY || !desktop.googleStatus) return;
@@ -7294,6 +7296,10 @@ $('cClaudeRefresh').onclick = async () => {
   } catch (e) {
     status(`Modelle konnten nicht geladen werden: ${e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`);
   }
+};
+$('cLmTools').onchange = (e) => {
+  state.settings.lmTools = e.target.checked;
+  save();
 };
 $('cWebSuche').onchange = (e) => {
   state.settings.webSuche = e.target.checked;
@@ -7690,7 +7696,9 @@ $('areaCopyKeys').onclick = async () => {
 // bei späteren Fragen automatisch mit. Liegt in den Daten des Bereichs auf diesem Gerät.
 let savedIndex = null;
 const SAVED_MAX = 500;
-const appToolsActive = () => !LOCAL_ONLY && (state.settings.provider === 'anthropic' || state.settings.provider === 'openai');
+// LM Studio am PC bekommt eine Auswahl der Werkzeuge (abschaltbar: ⚙ → Verbindung)
+const lmToolsOn = () => !MOBILE && state.settings.provider === 'lmstudio' && state.settings.lmTools !== false;
+const appToolsActive = () => !LOCAL_ONLY && (state.settings.provider === 'anthropic' || state.settings.provider === 'openai' || lmToolsOn());
 function rebuildSaved() {
   savedIndex = buildIndex({ docs: (state.saved ?? []).map((e) => ({ name: e.title, entry: e, chunks: chunkText(e.text, 1600) })) });
   renderSaved();
@@ -8010,6 +8018,12 @@ function appKnowledge() {
     );
   lines.push('Oben im Fenster zeigt 💲 die geschätzten API-Kosten (heute/Monat). Einstellungen über ⚙ (mit Suchfeld).');
   if (appToolsActive()) lines.push('Fragt dein Gegenüber, was du kannst oder wie etwas in der App geht, schau mit app_hilfe nach, statt zu raten.');
+  if (lmToolsOn())
+    lines.push(
+      'Werkzeuge: Für aktuelle Fakten, Preise, Termine von Veranstaltungen, Personen, Ergebnisse oder alles, was du nicht sicher weißt, ' +
+        'rufst du internet_suchen auf, statt zu raten oder zu sagen, dass du nicht ins Internet kannst. Für Wetter nimm wetter, für Nachrichten ' +
+        'nachrichten. Antworte danach auf Deutsch mit dem Ergebnis und nenne die Quelle.',
+    );
   return lines.join('\n');
 }
 function renderSaved() {

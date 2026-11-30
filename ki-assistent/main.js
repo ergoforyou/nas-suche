@@ -22,7 +22,7 @@ const os = require('node:os');
 const { weather } = require('./wetter.js');
 const { news } = require('./nachrichten.js');
 const { traffic } = require('./verkehr.js');
-const { friendlyCloudError, chatAnthropic, chatOpenAI, transcribeOpenAI, appTools, mergeTools } = require('./cloud.js');
+const { friendlyCloudError, chatAnthropic, chatOpenAI, transcribeOpenAI, appTools, mergeTools, LOCAL_TOOLS, LOCAL_GOOGLE_TOOLS } = require('./cloud.js');
 
 const DIST = path.join(__dirname, 'dist');
 const SMOKE = process.argv.includes('--smoke-test');
@@ -1852,6 +1852,40 @@ ipcMain.on('llm:chat', async (e, { id, provider = 'lmstudio', baseUrl, model, me
       running.delete(id);
     }
     return;
+  }
+  // LM Studio mit Werkzeugen (Internetsuche, Wetter, Notizen, Erinnerungen, Kalender lesen …): OpenAI-kompatibel über
+  // dieselbe Schleife wie ChatGPT. Lehnt das Modell/LM Studio Werkzeuge ab, geht es ohne weiter.
+  if ((useApp || useGoogle) && EDITION !== 'lokal') {
+    let started = false;
+    try {
+      const g = useGoogle ? await googleTools(timeZone) : null;
+      const gLocal = g ? { ...g, defs: g.defs.filter((d) => LOCAL_GOOGLE_TOOLS.includes(d.name)) } : null;
+      const clientTools = mergeTools(
+        gLocal,
+        useApp ? appTools((name, input) => askRenderer('tool', { name, input }), { desktop: true, privat: AREA === 'privat', only: LOCAL_TOOLS }) : null,
+      );
+      const OpenAI = require('openai').default;
+      const client = new OpenAI({ baseURL: apiUrl(baseUrl, '/v1'), apiKey: 'lm-studio', maxRetries: 0 });
+      const track = (type, payload) => {
+        if (type === 'delta') started = true;
+        send(type, payload);
+      };
+      await chatOpenAI(client, { model, messages, temperature, local: true }, track, ctrl.signal, { clientTools });
+      running.delete(id);
+      return;
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        running.delete(id);
+        return send('done');
+      }
+      // schon Text geschickt: nicht doppelt antworten
+      if (started) {
+        running.delete(id);
+        return send('error', `LM Studio: ${err.message}`);
+      }
+      console.warn('LM Studio mit Werkzeugen ging nicht, ohne weiter:', err.message);
+      send('status', '');
+    }
   }
   try {
     const res = await fetch(apiUrl(baseUrl, '/v1/chat/completions'), {

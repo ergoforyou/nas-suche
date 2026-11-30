@@ -321,19 +321,20 @@ async function chatAnthropic(client, { model, messages, effort, web, files, conv
   send('done');
 }
 
-async function chatOpenAI(client, { model, messages, effort }, send, signal, ctx = {}) {
+async function chatOpenAI(client, { model, messages, effort, temperature, local = false }, send, signal, ctx = {}) {
   const own = ctx.clientTools;
   const params = {
     model,
     messages: messages.map(({ role, content }) => ({ role, content })),
     stream: true,
-    stream_options: { include_usage: true },
+    ...(local ? {} : { stream_options: { include_usage: true } }),
+    ...(typeof temperature === 'number' ? { temperature } : {}),
     ...(own?.defs?.length
       ? { tools: own.defs.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) }
       : {}),
   };
   // Denkende Modelle (GPT-5.x, o-Reihe): für flüssiges Sprechen nur kurz nachdenken lassen
-  let reasoning = /^(gpt-5|o\d)/i.test(model) ? effort || 'low' : null;
+  let reasoning = !local && /^(gpt-5|o\d)/i.test(model) ? effort || 'low' : null;
   const open = async () => {
     try {
       return await client.chat.completions.create(reasoning ? { ...params, reasoning_effort: reasoning } : params, { signal });
@@ -344,7 +345,7 @@ async function chatOpenAI(client, { model, messages, effort }, send, signal, ctx
       return client.chat.completions.create(params, { signal });
     }
   };
-  const use = { kind: 'chat', provider: 'openai', model, in: 0, out: 0, cacheRead: 0 };
+  const use = { kind: 'chat', provider: local ? 'lmstudio' : 'openai', model, in: 0, out: 0, cacheRead: 0 };
   for (let round = 0; round < 8; round++) {
     const stream = await open();
     const calls = [];
@@ -387,7 +388,7 @@ async function chatOpenAI(client, { model, messages, effort }, send, signal, ctx
     }
     if (text) send('delta', '\n\n');
   }
-  send('usage', use);
+  if (!local) send('usage', use);
   send('done');
 }
 
@@ -447,11 +448,11 @@ async function transcribeOpenAI(client, toFile, audio, { language, model, prompt
   return { text, conf };
 }
 
-const { APP_TOOLS, APP_TOOL_STATUS } = require('./apptools.js');
+const { APP_TOOLS, APP_TOOL_STATUS, LOCAL_TOOLS, LOCAL_GOOGLE_TOOLS } = require('./apptools.js');
 /** App-Werkzeuge; run führt den Aufruf in der Oberfläche aus. */
-function appTools(run, { desktop = false, privat = false } = {}) {
+function appTools(run, { desktop = false, privat = false, only = null } = {}) {
   // „desktopOnly“/„mobileOnly“/„privatOnly“ sind nur Merker der App – die API bekommt die reine Beschreibung
-  const defs = APP_TOOLS.filter((d) => (desktop ? !d.mobileOnly : !d.desktopOnly) && (privat || !d.privatOnly)).map(({ desktopOnly: _d, privatOnly: _p, mobileOnly: _m, ...d }) => d);
+  const defs = APP_TOOLS.filter((d) => (desktop ? !d.mobileOnly : !d.desktopOnly) && (privat || !d.privatOnly) && (!only || only.includes(d.name))).map(({ desktopOnly: _d, privatOnly: _p, mobileOnly: _m, ...d }) => d);
   return { defs, status: APP_TOOL_STATUS, run };
 }
 /** Mehrere Werkzeug-Sätze (z. B. Google + App) zu einem zusammenfassen. */
@@ -471,5 +472,7 @@ function mergeTools(...sets) {
 
 module.exports = {
   APP_TOOLS,
+  LOCAL_TOOLS,
+  LOCAL_GOOGLE_TOOLS,
   appTools,
   mergeTools, toWav, transcribeOpenAI, friendlyCloudError, toClaudeMessages, claudeTools, createdFileIds, citedSources, chatAnthropic, chatOpenAI };

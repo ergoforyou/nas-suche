@@ -438,4 +438,11 @@ const APP_TOOL_STATUS = { wissen_speichern: '💾 Speichere im Wissen …', wiss
   internet_suchen: '🔎 Suche im Internet …',
 };
 
-module.exports = { APP_TOOLS, APP_TOOL_STATUS };
+// Für lokale Modelle (LM Studio): nur die nützlichsten Werkzeuge – alle zusammen wären zu lang für kleine Kontexte
+const LOCAL_TOOLS = ['internet_suchen', 'wetter', 'nachrichten', 'verkehr', 'wissen_speichern', 'wissen_suchen', 'gedaechtnis_durchsuchen',
+  'gedaechtnis_loeschen', 'selbst_notieren', 'app_hilfe', 'gespraeche_suchen', 'notiz_anlegen', 'notizen_suchen', 'notiz_lesen',
+  'erinnerung_setzen', 'an_claude_uebergeben'];
+// Google mit lokalen Modellen nur lesend (Anlegen/Ändern/Senden bleibt Claude und ChatGPT vorbehalten)
+const LOCAL_GOOGLE_TOOLS = ['kalender_termine_lesen', 'aufgaben_lesen'];
+
+module.exports = { APP_TOOLS, APP_TOOL_STATUS, LOCAL_TOOLS, LOCAL_GOOGLE_TOOLS };
