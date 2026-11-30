@@ -1493,6 +1493,38 @@ check(
   'Kopfhörer: Aktivierungswort lässt andere Apps in Ruhe, nur Gespräch/Sprechen nimmt den Kopfhörer',
   JSON.stringify(grabRes),
 );
+// Dauerverbindung: nach einer Frage übers Headset bleibt die Verbindung („Anruf“) eine Weile stehen – kein Springen
+// zwischen Telefon- und Musikton; 0 = wie früher sofort trennen
+const holdRes = await page.evaluate(async () => {
+  const app = window.__app;
+  const had = window.KIDevice;
+  const calls = [];
+  window.KIDevice = { ...(had ?? {}), voiceRoute: (on) => (calls.push(on), on ? 'Pixel Buds' : '') };
+  const keep = { hf: app.state.settings.handsFree, dev: app.state.voiceDevice, hold: app.state.settings.btHoldMin };
+  app.state.settings.handsFree = false;
+  app.state.voiceDevice = 'Pixel Buds';
+  app.state.settings.btHoldMin = 5;
+  app.stt.onMicOpen(true); // Frage per Knopf
+  await new Promise((r) => setTimeout(r, 20));
+  app.stt.onMicOpen(false); // danach Aktivierungswort: Verbindung bleibt
+  const held = { on: calls.at(-1), aec: app.stt.forceAec, idle: app.stt.idleCloseMs, h: app.voiceHeld() };
+  app.state.settings.btHoldMin = 0;
+  const off = { h: app.voiceHeld(), idle: app.stt.idleCloseMs };
+  app.stt.onMicOpen(false);
+  off.on = calls.at(-1);
+  app.state.settings.handsFree = keep.hf;
+  app.state.voiceDevice = keep.dev;
+  app.state.settings.btHoldMin = keep.hold;
+  app.stt.forceAec = false;
+  if (had) window.KIDevice = had;
+  else delete window.KIDevice;
+  return { held, off };
+});
+check(
+  holdRes.held.on === true && holdRes.held.aec && holdRes.held.h && holdRes.held.idle > 60000 && !holdRes.off.h && holdRes.off.idle === 4000 && holdRes.off.on === false,
+  'Dauerverbindung: Headset-Verbindung bleibt nach der Frage stehen (abschaltbar)',
+  JSON.stringify(holdRes),
+);
 check(audioRes.afterZeros === 1 && audioRes.capped === 3 && /hängt/.test(audioRes.msg), 'Sprachkette: hängendes Mikrofon (nur Nullen) wird neu geöffnet – höchstens 3× in 2 Minuten', JSON.stringify(audioRes));
 // Gmail (Privat): Mail-Format, Klartext, Senden nur nach Rückfrage der App, Werkzeuge nur mit Freigabe
 {

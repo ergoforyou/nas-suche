@@ -465,6 +465,7 @@ const tts = new SpeechOutput({
   onSpeakingChange: (on) => {
     avatarState.speaking = on;
     if (!on) state.lastSpeakEnd = Date.now();
+    if (state.routeOn) touchVoiceHold(); // Antwort übers Headset: Dauerverbindung halten
     if (on) showTiming();
     // ohne „Dazwischenreden“ wurde nur während des Nachdenkens zugehört: beginnt die Antwort und spricht gerade
     // niemand, Zuhören beenden (sonst hörte das Mikrofon die eigene Stimme)
@@ -525,18 +526,31 @@ function voiceRoute(on) {
     }, 0);
   }
   // während eines Gesprächs mit Auto/Headset das Mikrofon immer gleich öffnen (sonst beendet jeder Wechsel den „Anruf“)
-  stt.forceAec = voiceSession() && !!state.voiceDevice;
+  stt.forceAec = voiceHeld();
   const el = document.getElementById('phAudioDev');
   if (el) el.textContent = state.voiceDevice ? `Zuletzt verwendet: ${state.voiceDevice}.` : '';
   renderAudioChip();
 }
 /** Gespräch läuft (Live oder Fahrmodus) und ein Sprechgerät ist verbunden? */
 const voiceSession = () => MOBILE && (state.settings.handsFree || state.drive);
+// Dauerverbindung mit Headset/Auto: nach dem Sprechen die Verbindung („Anruf“) eine Weile halten, statt sie nach jeder
+// Frage zu trennen – sonst springt die Antwort zwischen Telefon- und Musikton (laut/leise, guter/schlechter Klang) und
+// jede neue Frage baut den „Anruf“ neu auf. 0 = wie früher sofort trennen.
+const holdMs = () => Math.max(0, Number(state.settings.btHoldMin ?? 5)) * 60e3;
+let voiceHoldUntil = 0;
+const voiceHeld = () =>
+  MOBILE && state.settings.btHeadset !== false && !!(state.voiceDevice || state.audio?.comm) && (voiceSession() || (holdMs() > 0 && Date.now() < voiceHoldUntil));
+/** Gerade mit dem Headset gesprochen/geantwortet: Dauerverbindung verlängern. */
+function touchVoiceHold() {
+  if (!MOBILE || !holdMs() || !(state.voiceDevice || state.audio?.comm)) return;
+  voiceHoldUntil = Date.now() + holdMs();
+  stt.forceAec = true;
+}
 // Mikrofon zwischen zwei Fragen nicht schließen, solange ein Gespräch über Auto/Headset läuft (jedes Schließen
 // beendet dort den „Anruf“); sonst nach 4 s wieder zu, damit andere Töne nicht leiser bleiben
 let idleCloseOverride = null; // nur für Tests
 Object.defineProperty(stt, 'idleCloseMs', {
-  get: () => idleCloseOverride ?? (voiceSession() && state.voiceDevice ? 120000 : 4000),
+  get: () => idleCloseOverride ?? (voiceSession() && state.voiceDevice ? Math.max(120000, holdMs()) : voiceHeld() ? Math.max(4000, voiceHoldUntil - Date.now()) : 4000),
   set: (v) => (idleCloseOverride = v ?? null),
 });
 
@@ -549,7 +563,7 @@ window.__kiAudio = (json) => {
   } catch {}
   const before = state.audio ?? {};
   state.audio = a;
-  stt.forceAec = voiceSession() && !!(a.comm || state.voiceDevice);
+  stt.forceAec = voiceHeld();
   if ((before.comm ?? '') !== (a.comm ?? '')) {
     logEv('AUDIO', `Sprechgerät jetzt: ${a.comm || 'Handy'}${a.media ? ` · Ton: ${a.media}` : ''}`);
     state.voiceDevice = a.comm || '';
@@ -614,7 +628,8 @@ stt.onMicOpen = (aec) => {
   micState(true);
   clearTimeout(routeOffTimer);
   routeOffTimer = 0;
-  const want = !!aec || voiceSession();
+  const want = !!aec || voiceSession() || voiceHeld();
+  if (aec) setTimeout(touchVoiceHold, 0); // Frage übers Headset: Verbindung halten (Gerät steht nach voiceRoute fest)
   // nur ansprechen, wenn sich etwas ändert (Aktivierungswort öffnet das Mikrofon oft)
   if (want || state.routeOn) voiceRoute(want);
 };
@@ -622,9 +637,16 @@ stt.onMicClose = () => {
   clearTimeout(routeOffTimer);
   micState(voiceSession());
   renderAudioChip();
-  // während Live/Fahrmodus gar nicht freigeben (erst beim Beenden), sonst nach kurzer Pause
+  // während Live/Fahrmodus gar nicht freigeben (erst beim Beenden), sonst nach kurzer Pause – bzw. mit Dauerverbindung
+  // erst, wenn sie abgelaufen ist und die Figur nicht gerade spricht
   if (voiceSession()) return;
-  routeOffTimer = setTimeout(() => !stt.stream && !rt && voiceRoute(false), 3000);
+  const release = () => {
+    if (stt.stream || rt) return;
+    if (voiceHeld() || tts.speaking) return (routeOffTimer = setTimeout(release, Math.max(3000, voiceHoldUntil - Date.now())));
+    voiceRoute(false);
+    micState(false);
+  };
+  routeOffTimer = setTimeout(release, 3000);
 };
 /** Gespräch zu Ende (Live/Fahrmodus aus): Sprechverbindung freigeben, wenn das Mikrofon zu ist. */
 function releaseVoiceSoon() {
@@ -4415,6 +4437,7 @@ function fillSettings() {
   $('phPower').value = s.powerSave ?? 'auto';
   $('phFloat').checked = !!s.floatOverlay;
   $('phBtHeadset').checked = s.btHeadset !== false;
+  $('phBtHold').value = String(s.btHoldMin ?? 5);
   $('phFloatDock').checked = s.floatDock !== false;
   $('avTod').checked = s.todMood !== false;
   $('kbUse').checked = s.kbUse !== false;
@@ -11096,6 +11119,11 @@ $('phFloat').onchange = (e) => {
   refreshFloat();
 };
 $('phBattery').onclick = () => dev()?.askBatteryExempt?.();
+$('phBtHold').onchange = (e) => {
+  state.settings.btHoldMin = Number(e.target.value);
+  save();
+  if (!state.settings.btHoldMin) voiceHoldUntil = 0;
+};
 $('phBtHeadset').onchange = (e) => {
   state.settings.btHeadset = e.target.checked;
   save();
@@ -13656,6 +13684,8 @@ function startPhoneFeatures() {
 // Für Fehlersuche und den automatischen Selbsttest
 window.__app = {
   localPrefetch,
+  voiceHeld,
+  touchVoiceHold,
   stripOrphanThink,
   webResearch,
   webPrefetch,

@@ -1285,6 +1285,18 @@
         <p class="hint">Solange die App zuhört, schaltet Android in den Telefonie-Modus – ohne diese Einstellung käme der Ton
           dann aus dem Handy statt aus dem Headset. Über Bluetooth klingt es dabei wie beim Telefonieren (Headset-Mikrofon).
           <span id="phAudioDev"></span></p>
+        <label>Verbindung halten (Dauerverbindung mit Headset/Auto)
+          <select id="phBtHold">
+            <option value="0">aus – nach jeder Frage trennen</option>
+            <option value="2">2 Minuten nach dem letzten Wort</option>
+            <option value="5">5 Minuten nach dem letzten Wort</option>
+            <option value="15">15 Minuten nach dem letzten Wort</option>
+            <option value="60">1 Stunde</option>
+          </select>
+        </label>
+        <p class="hint">Hält die Gesprächsverbindung wie bei einem Telefonat offen: Fragen und Antworten laufen durchgehend
+          über denselben Weg – keine Sprünge in Lautstärke und Klang, kein neues „Durchstellen“ bei jeder Frage. Solange
+          sie besteht, ist Musik auf dem Headset leiser. Im Live-Gespräch 📞 hält sie ohnehin bis zum Auflegen.</p>
       </div>
       <div id="phFloatWrap" hidden>
         <h3>Schwebende Figur <span class="beta-badge">Beta</span></h3>
