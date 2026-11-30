@@ -22,7 +22,7 @@ const os = require('node:os');
 const { weather } = require('./wetter.js');
 const { news } = require('./nachrichten.js');
 const { traffic } = require('./verkehr.js');
-const { friendlyCloudError, chatAnthropic, chatOpenAI, transcribeOpenAI, appTools, mergeTools, LOCAL_TOOLS, LOCAL_GOOGLE_TOOLS } = require('./cloud.js');
+const { friendlyCloudError, chatAnthropic, chatOpenAI, chatLocal, transcribeOpenAI, appTools, mergeTools, LOCAL_TOOLS, LOCAL_GOOGLE_TOOLS } = require('./cloud.js');
 
 const DIST = path.join(__dirname, 'dist');
 const SMOKE = process.argv.includes('--smoke-test');
@@ -1864,13 +1864,11 @@ ipcMain.on('llm:chat', async (e, { id, provider = 'lmstudio', baseUrl, model, me
         gLocal,
         useApp ? appTools((name, input) => askRenderer('tool', { name, input }), { desktop: true, privat: AREA === 'privat', only: LOCAL_TOOLS }) : null,
       );
-      const OpenAI = require('openai').default;
-      const client = new OpenAI({ baseURL: apiUrl(baseUrl, '/v1'), apiKey: 'lm-studio', maxRetries: 0 });
       const track = (type, payload) => {
         if (type === 'delta') started = true;
         send(type, payload);
       };
-      await chatOpenAI(client, { model, messages, temperature, local: true }, track, ctrl.signal, { clientTools });
+      await chatLocal(fetch, apiUrl(baseUrl, '/v1/chat/completions'), { model, messages, temperature }, track, ctrl.signal, { clientTools });
       running.delete(id);
       return;
     } catch (err) {

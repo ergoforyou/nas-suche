@@ -392,6 +392,103 @@ async function chatOpenAI(client, { model, messages, effort, temperature, local 
   send('done');
 }
 
+/**
+ * LM Studio (oder anderer OpenAI-kompatibler Server) mit Werkzeugen – nur mit fetch und dem Kopf „Content-Type“, damit es
+ * auch vom Handy über WLAN/VPN geht (zusätzliche Köpfe würden dort an CORS scheitern). Lehnt der Server Werkzeuge ab
+ * (Fehler vor dem ersten Text), geht es ohne weiter.
+ */
+async function chatLocal(fetchFn, url, { model, messages, temperature }, send, signal, ctx = {}) {
+  const own = ctx.clientTools;
+  const msgs = messages.map(({ role, content }) => ({ role, content }));
+  let tools = own?.defs?.length ? own.defs.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) : null;
+  let sentText = false;
+  const once = async () => {
+    const body = { model, messages: msgs, stream: true, ...(typeof temperature === 'number' ? { temperature } : {}), ...(tools ? { tools } : {}) };
+    const res = await fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+    if (!res.ok) {
+      const err = new Error(`LM Studio antwortet mit ${res.status}: ${String(await res.text().catch(() => '')).slice(0, 300)}`);
+      err.status = res.status;
+      throw err;
+    }
+    const calls = [];
+    let text = '';
+    let buffer = '';
+    const dec = new TextDecoder();
+    const eat = (line) => {
+      line = line.trim();
+      if (!line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      let d;
+      try {
+        d = JSON.parse(payload).choices?.[0]?.delta;
+      } catch {
+        return;
+      }
+      if (d?.content) {
+        text += d.content;
+        sentText = true;
+        send('delta', d.content);
+      }
+      for (const tc of d?.tool_calls ?? []) {
+        const c = (calls[tc.index ?? 0] ??= { id: '', name: '', args: '' });
+        if (tc.id) c.id = tc.id;
+        if (tc.function?.name) c.name += tc.function.name;
+        if (tc.function?.arguments) c.args += tc.function.arguments;
+      }
+    };
+    const feed = (chunk) => {
+      buffer += typeof chunk === 'string' ? chunk : dec.decode(chunk, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        eat(buffer.slice(0, nl));
+        buffer = buffer.slice(nl + 1);
+      }
+    };
+    if (res.body?.getReader) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        feed(value);
+      }
+    } else if (res.body?.[Symbol.asyncIterator]) for await (const chunk of res.body) feed(chunk);
+    else feed(await res.text());
+    eat(buffer);
+    return { text, calls: calls.filter(Boolean) };
+  };
+  for (let round = 0; round < 6; round++) {
+    let r;
+    try {
+      r = await once();
+    } catch (err) {
+      if (!tools || sentText || signal?.aborted || !(err.status >= 400 && err.status <= 500)) throw err;
+      tools = null; // Server/Modell kann keine Werkzeuge: ohne weiter
+      send('status', '');
+      r = await once();
+    }
+    if (!r.calls.length || !own || !tools) break;
+    msgs.push({
+      role: 'assistant',
+      content: r.text || null,
+      tool_calls: r.calls.map((c, i) => ({ id: c.id || `call_${round}_${i}`, type: 'function', function: { name: c.name, arguments: c.args || '{}' } })),
+    });
+    for (const [i, c] of r.calls.entries()) {
+      if (own.status?.[c.name]) send('status', own.status[c.name]);
+      let content;
+      try {
+        content = JSON.stringify(await own.run(c.name, JSON.parse(c.args || '{}')));
+      } catch (err) {
+        content = `Fehler: ${err.message}`;
+      }
+      msgs.push({ role: 'tool', tool_call_id: c.id || `call_${round}_${i}`, content: content.slice(0, 12000) });
+    }
+    send('status', '');
+    if (r.text) send('delta', '\n\n');
+  }
+  send('done');
+}
+
 /** Aufnahme (Float32, 16 kHz, mono) als WAV-Datei – für die Cloud-Spracherkennung. */
 function toWav(samples, rate = 16000) {
   const buf = new ArrayBuffer(44 + samples.length * 2);
@@ -471,6 +568,7 @@ function mergeTools(...sets) {
 }
 
 module.exports = {
+  chatLocal,
   APP_TOOLS,
   LOCAL_TOOLS,
   LOCAL_GOOGLE_TOOLS,

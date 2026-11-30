@@ -31,8 +31,7 @@ check(
 // LM Studio mit Werkzeugen: Modell ruft internet_suchen auf, bekommt das Ergebnis und antwortet damit
 {
   const http = await import('node:http');
-  const OpenAI = require('openai').default;
-  const { chatOpenAI, appTools, LOCAL_TOOLS } = require('../cloud.js');
+  const { chatLocal, appTools, LOCAL_TOOLS } = require('../cloud.js');
   const bodies = [];
   const srv = http.createServer((req, res) => {
     let b = '';
@@ -50,11 +49,14 @@ check(
     });
   });
   await new Promise((r) => srv.listen(0, r));
-  const client = new OpenAI({ baseURL: `http://127.0.0.1:${srv.address().port}/v1`, apiKey: 'lm-studio', maxRetries: 0 });
+  const url = () => `http://127.0.0.1:${srv.address().port}/v1/chat/completions`;
   const ran = [];
   const tools = appTools(async (name, input) => (ran.push([name, input]), { treffer: [{ titel: 'kassel.de', text: 'ab 24.11.' }] }), { desktop: true, privat: true, only: LOCAL_TOOLS });
   const out = [];
-  await chatOpenAI(client, { model: 'qwen3', messages: [{ role: 'user', content: 'Wann öffnet der Weihnachtsmarkt in Kassel?' }], temperature: 0.7, local: true }, (t, p) => out.push([t, p]), undefined, { clientTools: tools });
+  let heads = null;
+  const spyFetch = (u, o) => ((heads = o.headers), fetch(u, o));
+  await chatLocal(spyFetch, url(), { model: 'qwen3', messages: [{ role: 'user', content: 'Wann öffnet der Weihnachtsmarkt in Kassel?' }], temperature: 0.7 }, (t, p) => out.push([t, p]), undefined, { clientTools: tools });
+  check(Object.keys(heads).join() === 'Content-Type', 'LM Studio: nur Content-Type als Kopf (geht auch übers Netz/VPN ohne CORS-Ärger)', JSON.stringify(heads));
   srv.close();
   const names = bodies[0].tools.map((t) => t.function.name);
   check(names.includes('internet_suchen') && names.includes('wetter') && !names.includes('handy_steuern') && names.length <= LOCAL_TOOLS.length, 'LM Studio bekommt die Auswahl an Werkzeugen', names.join(','));
@@ -62,6 +64,28 @@ check(
   check(ran[0]?.[0] === 'internet_suchen' && ran[0][1].suche === 'Weihnachtsmarkt Kassel', 'Werkzeug ausgeführt', JSON.stringify(ran));
   check(bodies[1]?.messages.some((m) => m.role === 'tool' && /kassel\.de/.test(m.content)), 'Ergebnis geht ans Modell zurück');
   check(out.some(([t, p]) => t === 'delta' && /24\. November/.test(p)) && out.at(-1)[0] === 'done' && !out.some(([t]) => t === 'usage'), 'Antwort mit dem Ergebnis, ohne Kostenzählung');
+}
+// Server/Modell ohne Werkzeuge: 400 → ohne Werkzeuge weiter
+{
+  const http = await import('node:http');
+  const { chatLocal, appTools, LOCAL_TOOLS } = require('../cloud.js');
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      const body = JSON.parse(b);
+      seen.push(!!body.tools);
+      if (body.tools) return res.writeHead(400).end('tools not supported');
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Hallo!' } }] })}\n\ndata: [DONE]\n\n`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, r));
+  const out = [];
+  await chatLocal(fetch, `http://127.0.0.1:${srv.address().port}/v1/chat/completions`, { model: 'x', messages: [{ role: 'user', content: 'Hi' }] }, (t, p) => out.push([t, p]), undefined, { clientTools: appTools(async () => ({}), { desktop: true, only: LOCAL_TOOLS }) });
+  srv.close();
+  check(seen.join() === 'true,false' && out.some(([t, p]) => t === 'delta' && p === 'Hallo!') && out.at(-1)[0] === 'done', 'Ohne Werkzeug-Unterstützung: Antwort trotzdem (ohne Werkzeuge)', JSON.stringify({ seen, out }));
 }
 console.log(failed ? `${failed} Prüfung(en) fehlgeschlagen` : 'Internetsuche: alles in Ordnung');
 process.exit(failed ? 1 : 0);

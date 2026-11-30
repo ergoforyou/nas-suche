@@ -4465,7 +4465,7 @@ function fillSettings() {
   $('cLmTools').checked = s.lmTools !== false;
     $('cClaudeFiles').checked = s.claudeFiles;
   }
-  $('cLmTools').parentElement.hidden = LOCAL_ONLY || MOBILE;
+  $('cLmTools').parentElement.hidden = LOCAL_ONLY;
   toggleProviderFields();
   refreshKeys();
   refreshGoogle();
@@ -7696,8 +7696,8 @@ $('areaCopyKeys').onclick = async () => {
 // bei späteren Fragen automatisch mit. Liegt in den Daten des Bereichs auf diesem Gerät.
 let savedIndex = null;
 const SAVED_MAX = 500;
-// LM Studio am PC bekommt eine Auswahl der Werkzeuge (abschaltbar: ⚙ → Verbindung)
-const lmToolsOn = () => !MOBILE && state.settings.provider === 'lmstudio' && state.settings.lmTools !== false;
+// LM Studio (PC und Handy) bekommt eine Auswahl der Werkzeuge (abschaltbar: ⚙ → Verbindung)
+const lmToolsOn = () => state.settings.provider === 'lmstudio' && state.settings.lmTools !== false;
 const appToolsActive = () => !LOCAL_ONLY && (state.settings.provider === 'anthropic' || state.settings.provider === 'openai' || lmToolsOn());
 function rebuildSaved() {
   savedIndex = buildIndex({ docs: (state.saved ?? []).map((e) => ({ name: e.title, entry: e, chunks: chunkText(e.text, 1600) })) });

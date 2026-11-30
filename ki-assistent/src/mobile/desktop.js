@@ -20,7 +20,12 @@ import verkehr from '../../verkehr.js';
 const { chatAnthropic, chatOpenAI, friendlyCloudError, transcribeOpenAI, appTools, mergeTools } = cloud;
 // Rückkanal für Werkzeuge der App (laufen in der Oberfläche)
 let uiHandler = null;
-const uiTools = () => appTools((name, input) => (uiHandler ? uiHandler('tool', { name, input }) : Promise.reject(new Error('nicht bereit'))), { privat: AREA === 'privat' });
+// LM Studio vom Handy aus (WLAN oder VPN): verständlich sagen, woran es meist liegt
+const lmUnreachable = (err) =>
+  /failed to fetch|network|load failed|timeout|aborted/i.test(String(err?.message ?? err))
+    ? 'nicht erreichbar. Läuft dort der Server, sind in LM Studio „Im lokalen Netzwerk bereitstellen“ und „CORS aktivieren“ an, und steht die WLAN- bzw. VPN-Verbindung?'
+    : String(err?.message ?? err);
+const uiTools = (only = null) => appTools((name, input) => (uiHandler ? uiHandler('tool', { name, input }) : Promise.reject(new Error('nicht bereit'))), { privat: AREA === 'privat', only });
 
 // ---------------------------------------------------------------- Dateien im App-Speicher
 async function readJson(path) {
@@ -332,7 +337,9 @@ const api = {
   },
   // LM Studio auf dem PC im selben WLAN (dort „CORS aktivieren“ und Server im Netzwerk freigeben)
   listModels: async (baseUrl) => {
-    const res = await fetch(apiUrl(baseUrl, '/v1/models'), { signal: AbortSignal.timeout(4000) });
+    const res = await fetch(apiUrl(baseUrl, '/v1/models'), { signal: AbortSignal.timeout(8000) }).catch((err) => {
+      throw new Error(lmUnreachable(err));
+    });
     if (!res.ok) throw new Error(`LM Studio antwortet mit ${res.status}`);
     return ((await res.json()).data ?? []).map((m) => m.id);
   },
@@ -355,6 +362,13 @@ const api = {
           });
         } else if (provider === 'openai') {
           await chatOpenAI(await openaiClient(), { model, messages, effort }, send, ctrl.signal, { clientTools: mergeTools(useGoogle ? await googleTools() : null, useApp ? uiTools() : null) });
+        } else if (useApp || useGoogle) {
+          // LM Studio (z. B. über WLAN oder VPN) mit einer Auswahl der Werkzeuge; Google nur lesend
+          const g = useGoogle ? await googleTools() : null;
+          const gLocal = g ? { ...g, defs: g.defs.filter((d) => cloud.LOCAL_GOOGLE_TOOLS.includes(d.name)) } : null;
+          await cloud.chatLocal(fetch, apiUrl(baseUrl, '/v1/chat/completions'), { model, messages, temperature }, send, ctrl.signal, {
+            clientTools: mergeTools(gLocal, useApp ? uiTools(cloud.LOCAL_TOOLS) : null),
+          });
         } else {
           const res = await fetch(apiUrl(baseUrl, '/v1/chat/completions'), {
             method: 'POST',
@@ -388,7 +402,7 @@ const api = {
         else {
           const SDK = provider === 'openai' ? OpenAI : Anthropic;
           const name = provider === 'openai' ? 'ChatGPT' : provider === 'anthropic' ? 'Claude' : 'LM Studio';
-          send('error', provider === 'lmstudio' ? `${name}: ${err.message}` : friendlyCloudError(err, name, SDK));
+          send('error', provider === 'lmstudio' ? `${name}: ${lmUnreachable(err)}` : friendlyCloudError(err, name, SDK));
         }
       } finally {
         running.delete(id);
