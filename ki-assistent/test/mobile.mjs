@@ -1525,6 +1525,20 @@ check(
   'Dauerverbindung: Headset-Verbindung bleibt nach der Frage stehen (abschaltbar)',
   JSON.stringify(holdRes),
 );
+// Bühne versehentlich klein gezogen: „Figur und Bereich zurücksetzen“ bzw. Doppeltippen auf die Trennlinie = Standard
+const stageRes = await page.evaluate(() => {
+  const app = window.__app;
+  const css = () => document.documentElement.style.getPropertyValue('--stage-h');
+  app.state.settings.stageHeight = 60;
+  document.documentElement.style.setProperty('--stage-h', '60px');
+  document.getElementById('stageResize').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  const afterDbl = { h: app.state.settings.stageHeight, css: css() };
+  app.state.settings.stageHeight = 60;
+  document.documentElement.style.setProperty('--stage-h', '60px');
+  document.getElementById('avResetPos').click();
+  return { afterDbl, afterBtn: { h: app.state.settings.stageHeight, css: css() } };
+});
+check(stageRes.afterDbl.h == null && !stageRes.afterDbl.css && stageRes.afterBtn.h == null && !stageRes.afterBtn.css, 'Bühne: Doppeltippen auf die Trennlinie bzw. Zurücksetzen-Knopf stellt die Standardgröße her', JSON.stringify(stageRes));
 check(audioRes.afterZeros === 1 && audioRes.capped === 3 && /hängt/.test(audioRes.msg), 'Sprachkette: hängendes Mikrofon (nur Nullen) wird neu geöffnet – höchstens 3× in 2 Minuten', JSON.stringify(audioRes));
 // Gmail (Privat): Mail-Format, Klartext, Senden nur nach Rückfrage der App, Werkzeuge nur mit Freigabe
 {

@@ -4307,12 +4307,18 @@ $('btnPin').onclick = () => {
   save();
 };
 
-// Bühnenhöhe per Ziehen ändern
+// Bühnenhöhe per Ziehen ändern (Doppeltippen = Standard); am Handy nicht kleiner als ein Drittel des Bildschirms, damit
+// ein versehentliches Ziehen die Figur nicht fast verschwinden lässt
+const stageMinH = () => (MOBILE ? Math.round(window.innerHeight * 0.33) : 120);
+$('stageResize').addEventListener('dblclick', () => {
+  resetStageHeight();
+  save();
+});
 $('stageResize').addEventListener('pointerdown', (e) => {
   const startY = e.clientY;
   const startH = $('stage').getBoundingClientRect().height;
   const move = (ev) => {
-    const h = Math.max(120, Math.min(window.innerHeight - 200, startH + ev.clientY - startY));
+    const h = Math.max(stageMinH(), Math.min(window.innerHeight - 200, startH + ev.clientY - startY));
     document.documentElement.style.setProperty('--stage-h', h + 'px');
     state.settings.stageHeight = h;
   };
@@ -5503,7 +5509,13 @@ $('avFlip').onchange = (e) => {
   avatar.flip = e.target.checked;
   save();
 };
+/** Bühne (Bereich der Figur über dem Chat) wieder auf Standardhöhe. */
+function resetStageHeight() {
+  state.settings.stageHeight = null;
+  document.documentElement.style.removeProperty('--stage-h');
+}
 $('avResetPos').onclick = () => {
+  resetStageHeight();
   persona().avatar.stage = null;
   persona().avatar.stageFit = null;
   avatar.fitMode = null;
@@ -7432,6 +7444,8 @@ async function init() {
   desktop.setOffline(state.settings.offline);
 
   if (state.settings.stageHeight) {
+    // am Handy versehentlich ganz klein gezogen: auf das Mindestmaß anheben
+    if (state.settings.stageHeight < stageMinH()) state.settings.stageHeight = stageMinH();
     document.documentElement.style.setProperty('--stage-h', state.settings.stageHeight + 'px');
   }
   $('btnPin').classList.toggle('active', state.settings.alwaysOnTop);

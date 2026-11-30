@@ -87,6 +87,11 @@ button.danger { color: var(--danger); margin-top: 12px; }
   cursor: ns-resize;
   z-index: 2;
 }
+/* sichtbarer Griff, damit man die Trennlinie findet (Ziehen = Größe, doppelt tippen = Standard) */
+.resize-handle::after {
+  content: ''; position: absolute; left: 50%; top: 2px; width: 44px; height: 4px; margin-left: -22px;
+  border-radius: 2px; background: rgba(160, 170, 190, 0.55);
+}
 
 /* ---------- Chat ---------- */
 .chat {
