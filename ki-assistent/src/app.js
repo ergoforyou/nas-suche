@@ -1433,7 +1433,7 @@ async function send(text) {
   // Deutsch-Wache (LM Studio/eigener Server): die ersten Worte prüfen, bevor etwas gezeigt oder gesprochen wird; ist es
   // Englisch, still mitschreiben und am Ende übersetzen lassen – angezeigt und vorgelesen wird dann die deutsche Fassung
   const langGate =
-    (state.settings.provider === 'lmstudio' || state.settings.provider === 'eigen') && persona().language !== 'en' && deutschWache() === 'lokal';
+    (state.settings.provider === 'lmstudio' || state.settings.provider === 'eigen') && persona().language !== 'en' && ['lokal', 'openai'].includes(deutschWache());
   let gateOpen = !langGate;
   let gateBuf = '';
   let translating = false;
@@ -1705,11 +1705,13 @@ async function send(text) {
 }
 /**
  * Deutsch-Wache für LM Studio/eigenen Server: 'erinnern' (Standard: Sprachregel an jeder Frage, keine Übersetzung, keine
- * Verzögerung), 'lokal' (englische Teile übersetzt das eigene Modell – bleibt lokal, aber langsamer), 'aus'.
+ * Verzögerung), 'lokal' (englische Teile übersetzt das eigene Modell – bleibt lokal, aber langsamer), 'openai'
+ * (übersetzt ein schnelles ChatGPT-Modell – geht nur der englische Antwortteil zu OpenAI, wohin er mit der OpenAI-Stimme
+ * ohnehin zum Vorlesen geht), 'aus'.
  */
 function deutschWache() {
   const m = state.settings.deutschWache ?? (state.settings.forceGerman === false ? 'aus' : 'erinnern');
-  return ['erinnern', 'lokal', 'aus'].includes(m) ? m : 'erinnern';
+  return ['erinnern', 'lokal', 'openai', 'aus'].includes(m) ? m : 'erinnern';
 }
 /** Überlegungen eines Denkmodells ohne Anfangsmarke (nur „</think>“ steht im Text) abschneiden. */
 const stripOrphanThink = (t) => (String(t).includes('</think>') ? String(t).slice(String(t).lastIndexOf('</think>') + 8).replace(/^\s+/, '') : String(t));
@@ -1717,9 +1719,39 @@ const GERMAN_PROMPT =
   'Übersetze den folgenden Text ins Deutsche – in natürliches, flüssiges Alltagsdeutsch, wie ein Muttersprachler es sagen ' +
   'würde, ohne Anglizismen und ohne wörtliche Übersetzungen. Behalte Ton, Persönlichkeit, Anrede (du), Emojis und ' +
   'Formatierung bei. Gib ausschließlich die deutsche Übersetzung aus – keine Erklärungen, keine Anführungszeichen drumherum.';
-/** Englische Antwort ins Deutsche bringen (lokal, mit dem eigenen Modell). '' = ging nicht. */
+/** Schnelles ChatGPT-Modell fürs Übersetzen (ohne langes Nachdenken). */
+let translateModel = null;
+async function openaiTranslateModel() {
+  if (translateModel) return translateModel;
+  const models = await desktop.openaiModels();
+  translateModel = models.find((m) => /^gpt-4\.1-mini$|^gpt-4o-mini$/.test(m)) ?? models.find((m) => /mini/i.test(m)) ?? models[0] ?? null;
+  return translateModel;
+}
+/** Übersetzung mit ChatGPT (nur der englische Antwortteil geht zu OpenAI). '' = ging nicht. */
+async function openaiGerman(text) {
+  const model = await openaiTranslateModel().catch(() => null);
+  if (!model) return '';
+  return new Promise((resolve) => {
+    let out = '';
+    chatRequest(
+      { id: newId(), provider: 'openai', model, effort: 'minimal', messages: [{ role: 'system', content: GERMAN_PROMPT }, { role: 'user', content: text }] },
+      (ev) => {
+        if (ev.type === 'delta') out += ev.payload;
+        else if (ev.type === 'done') resolve(out);
+        else if (ev.type === 'error') {
+          logEv('SPRACHE', `Übersetzen mit ChatGPT: ${String(ev.payload?.message ?? ev.payload ?? '').slice(0, 160)}`);
+          resolve('');
+        }
+      },
+    );
+  });
+}
+/** Englische Antwort ins Deutsche bringen: mit ChatGPT oder lokal mit dem eigenen Modell (je nach Einstellung). '' = ging nicht. */
 async function toGerman(text) {
-  const raw = await withLimit(helperJson(GERMAN_PROMPT, text), 45000, '');
+  let raw = '';
+  if (deutschWache() === 'openai' && !LOCAL_ONLY && !state.settings.offline) raw = await withLimit(openaiGerman(text), 20000, '');
+  // ohne OpenAI-Schlüssel oder Netz: das eigene Modell
+  if (!raw) raw = await withLimit(helperJson(GERMAN_PROMPT, text), 45000, '');
   const f = new ThinkFilter();
   const out = (f.push(String(raw ?? '')) + f.flush()).trim();
   return out && !looksEnglish(out) ? out : '';
@@ -4496,6 +4528,7 @@ function fillSettings() {
     $('cClaudeWeb').checked = s.claudeWeb;
   $('cWebSuche').checked = s.webSuche !== false;
   $('cLmTools').checked = s.lmTools !== false;
+  $('cDeutsch').querySelector('option[value="openai"]').hidden = LOCAL_ONLY;
   $('cDeutsch').value = deutschWache();
     $('cClaudeFiles').checked = s.claudeFiles;
   }
@@ -13709,6 +13742,7 @@ window.__app = {
   localPrefetch,
   deutschWache,
   toGerman,
+  setTranslateModel: (m) => (translateModel = m),
   voiceHeld,
   touchVoiceHold,
   stripOrphanThink,

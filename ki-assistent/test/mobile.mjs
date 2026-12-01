@@ -4050,14 +4050,22 @@ const b114 = await page.evaluate(async () => {
   };
   const remind = await run(undefined, 'Wie wird das Wetter morgen früh?');
   const lokal = await run('lokal', 'Und am Nachmittag?');
+  app.setTranslateModel('gpt-4.1-mini');
+  const oa = await run('openai', 'Und am Abend?');
+  app.setTranslateModel(null);
   Object.assign(window.desktop, { chat: keep.chat });
   Object.assign(app.state.settings, { provider: keep.provider, model: keep.model, deutschWache: keep.dw });
-  return { remind, lokal, def: (delete app.state.settings.deutschWache, app.deutschWache()) };
+  return { remind, lokal, oa, def: (delete app.state.settings.deutschWache, app.deutschWache()) };
 });
 check(
   b114.def === 'erinnern' && b114.remind.tr === 0 && b114.remind.nudge && /sunny/.test(b114.remind.last ?? '') &&
     b114.lokal.tr === 1 && b114.lokal.reqs.every((r) => r.p === 'lmstudio') && /morgen wird es sonnig/.test(b114.lokal.last ?? ''),
   'Deutsch-Wache: Standard nur erinnern (keine Übersetzung), wahlweise lokal übersetzen – nichts geht in die Cloud',
+  JSON.stringify(b114),
+);
+check(
+  b114.oa.tr === 1 && b114.oa.reqs.some((r) => r.p === 'openai' && r.m === 'gpt-4.1-mini') && /morgen wird es sonnig/.test(b114.oa.last ?? ''),
+  'Deutsch-Wache: wahlweise Übersetzung mit ChatGPT (schnelles Modell)',
   JSON.stringify(b114),
 );
 // Beta 109: LM Studio hat keine Werkzeuge – Wetter wird vorab geholt und mitgegeben
