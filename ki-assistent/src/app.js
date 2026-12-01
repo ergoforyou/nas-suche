@@ -1053,7 +1053,7 @@ function buildMessages() {
   const all2 = [sys, ctxText, slip].filter(Boolean).join('\n\n');
   // lokale/eigene Modelle: die Sprache direkt an der letzten Frage nennen (vorn im langen Systemtext geht sie unter)
   const local = state.settings.provider === 'lmstudio' || state.settings.provider === 'eigen';
-  if (de && local && state.settings.forceGerman !== false) {
+  if (de && local && deutschWache() !== 'aus') {
     const i = h.findLastIndex((m) => m.role === 'user' && typeof m.content === 'string');
     if (i >= 0) h[i] = { ...h[i], content: `${h[i].content}\n\n${LANG_NUDGE}` };
   }
@@ -1433,7 +1433,7 @@ async function send(text) {
   // Deutsch-Wache (LM Studio/eigener Server): die ersten Worte prüfen, bevor etwas gezeigt oder gesprochen wird; ist es
   // Englisch, still mitschreiben und am Ende übersetzen lassen – angezeigt und vorgelesen wird dann die deutsche Fassung
   const langGate =
-    (state.settings.provider === 'lmstudio' || state.settings.provider === 'eigen') && persona().language !== 'en' && state.settings.forceGerman !== false;
+    (state.settings.provider === 'lmstudio' || state.settings.provider === 'eigen') && persona().language !== 'en' && deutschWache() === 'lokal';
   let gateOpen = !langGate;
   let gateBuf = '';
   let translating = false;
@@ -1703,19 +1703,23 @@ async function send(text) {
     },
   );
 }
+/**
+ * Deutsch-Wache für LM Studio/eigenen Server: 'erinnern' (Standard: Sprachregel an jeder Frage, keine Übersetzung, keine
+ * Verzögerung), 'lokal' (englische Teile übersetzt das eigene Modell – bleibt lokal, aber langsamer), 'aus'.
+ */
+function deutschWache() {
+  const m = state.settings.deutschWache ?? (state.settings.forceGerman === false ? 'aus' : 'erinnern');
+  return ['erinnern', 'lokal', 'aus'].includes(m) ? m : 'erinnern';
+}
 /** Überlegungen eines Denkmodells ohne Anfangsmarke (nur „</think>“ steht im Text) abschneiden. */
 const stripOrphanThink = (t) => (String(t).includes('</think>') ? String(t).slice(String(t).lastIndexOf('</think>') + 8).replace(/^\s+/, '') : String(t));
-/** Englische Antwort ins Deutsche bringen (gleiches Modell, ohne Denk-Abschnitte). '' = ging nicht. */
+const GERMAN_PROMPT =
+  'Übersetze den folgenden Text ins Deutsche – in natürliches, flüssiges Alltagsdeutsch, wie ein Muttersprachler es sagen ' +
+  'würde, ohne Anglizismen und ohne wörtliche Übersetzungen. Behalte Ton, Persönlichkeit, Anrede (du), Emojis und ' +
+  'Formatierung bei. Gib ausschließlich die deutsche Übersetzung aus – keine Erklärungen, keine Anführungszeichen drumherum.';
+/** Englische Antwort ins Deutsche bringen (lokal, mit dem eigenen Modell). '' = ging nicht. */
 async function toGerman(text) {
-  const raw = await withLimit(
-    helperJson(
-      'Übersetze den folgenden Text ins Deutsche. Behalte Ton, Persönlichkeit, Anrede (du), Emojis und Formatierung bei. ' +
-        'Gib ausschließlich die deutsche Übersetzung aus – keine Erklärungen, keine Anführungszeichen drumherum.',
-      text,
-    ),
-    45000,
-    '',
-  );
+  const raw = await withLimit(helperJson(GERMAN_PROMPT, text), 45000, '');
   const f = new ThinkFilter();
   const out = (f.push(String(raw ?? '')) + f.flush()).trim();
   return out && !looksEnglish(out) ? out : '';
@@ -4492,6 +4496,7 @@ function fillSettings() {
     $('cClaudeWeb').checked = s.claudeWeb;
   $('cWebSuche').checked = s.webSuche !== false;
   $('cLmTools').checked = s.lmTools !== false;
+  $('cDeutsch').value = deutschWache();
     $('cClaudeFiles').checked = s.claudeFiles;
   }
   $('cLmTools').parentElement.hidden = LOCAL_ONLY;
@@ -7331,6 +7336,10 @@ $('cClaudeRefresh').onclick = async () => {
   } catch (e) {
     status(`Modelle konnten nicht geladen werden: ${e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`);
   }
+};
+$('cDeutsch').onchange = (e) => {
+  state.settings.deutschWache = e.target.value;
+  save();
 };
 $('cLmTools').onchange = (e) => {
   state.settings.lmTools = e.target.checked;
@@ -13698,6 +13707,8 @@ function startPhoneFeatures() {
 // Für Fehlersuche und den automatischen Selbsttest
 window.__app = {
   localPrefetch,
+  deutschWache,
+  toGerman,
   voiceHeld,
   touchVoiceHold,
   stripOrphanThink,

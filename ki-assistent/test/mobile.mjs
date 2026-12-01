@@ -3965,6 +3965,7 @@ const b107 = await page.evaluate(async () => {
   };
   app.state.settings.provider = 'lmstudio';
   app.state.settings.model = 'test-modell';
+  app.state.settings.deutschWache = 'lokal';
   await app.send('Wie wird das Wetter morgen?');
   for (let k = 0; k < 50 && app.state.busy; k++) await new Promise((r) => setTimeout(r, 100));
   const last = app.history().at(-1);
@@ -4014,6 +4015,7 @@ const b107c = await page.evaluate(async () => {
   };
   app.state.settings.provider = 'lmstudio';
   app.state.settings.model = 'qwen/qwen3-8b';
+  app.state.settings.deutschWache = 'lokal';
   await app.send('Was hältst du von einem Grillabend?');
   for (let k = 0; k < 50 && app.state.busy; k++) await new Promise((r) => setTimeout(r, 100));
   const last = app.history().at(-1)?.content;
@@ -4022,6 +4024,42 @@ const b107c = await page.evaluate(async () => {
   return { last, calls: reqs.length };
 });
 check(/^Das ist eine schöne Frage/.test(b107c.last ?? '') && /gute Idee, und du solltest es ausprobieren/.test(b107c.last ?? '') && !/That is/.test(b107c.last ?? '') && b107c.calls === 2, 'Deutsch-Wache: kippt mitten drin → Rest übersetzt, Anfang bleibt', JSON.stringify(b107c));
+// Beta 114: Deutsch-Wache einstellbar – Standard „nur erinnern“ (keine Übersetzung, keine Verzögerung), „cloud“ übersetzt mit Claude
+await page.evaluate(() => (window.__app.state.busy = false));
+const b114 = await page.evaluate(async () => {
+  const app = window.__app;
+  const keep = { chat: window.desktop.chat, provider: app.state.settings.provider, model: app.state.settings.model, dw: app.state.settings.deutschWache };
+  const run = async (mode, q) => {
+    const reqs = [];
+    window.desktop.chat = (req, on) => {
+      reqs.push(req);
+      const tr = /Übersetze den folgenden Text ins Deutsche/.test(req.messages?.[0]?.content ?? '');
+      const parts = tr ? ['Klar, morgen wird es sonnig.'] : ['Sure! The weather will be sunny tomorrow and it is a ', 'great day to be outside with your friends.'];
+      let i = 0;
+      const tick = () => (i < parts.length ? (on({ type: 'delta', payload: parts[i++] }), setTimeout(tick, 20)) : on({ type: 'done' }));
+      setTimeout(tick, 20);
+      return Promise.resolve();
+    };
+    app.state.settings.provider = 'lmstudio';
+    app.state.settings.model = 'test-modell';
+    app.state.settings.deutschWache = mode;
+    app.state.busy = false;
+    await app.send(q);
+    for (let k = 0; k < 50 && app.state.busy; k++) await new Promise((r) => setTimeout(r, 100));
+    return { last: app.history().at(-1)?.content, reqs: reqs.map((r) => ({ p: r.provider, m: r.model })), tr: reqs.filter((r) => /Übersetze den folgenden Text ins Deutsche/.test(r.messages?.[0]?.content ?? '')).length, nudge: /Antworte ausschließlich auf Deutsch/.test(JSON.stringify(reqs[0]?.messages ?? '')) };
+  };
+  const remind = await run(undefined, 'Wie wird das Wetter morgen früh?');
+  const lokal = await run('lokal', 'Und am Nachmittag?');
+  Object.assign(window.desktop, { chat: keep.chat });
+  Object.assign(app.state.settings, { provider: keep.provider, model: keep.model, deutschWache: keep.dw });
+  return { remind, lokal, def: (delete app.state.settings.deutschWache, app.deutschWache()) };
+});
+check(
+  b114.def === 'erinnern' && b114.remind.tr === 0 && b114.remind.nudge && /sunny/.test(b114.remind.last ?? '') &&
+    b114.lokal.tr === 1 && b114.lokal.reqs.every((r) => r.p === 'lmstudio') && /morgen wird es sonnig/.test(b114.lokal.last ?? ''),
+  'Deutsch-Wache: Standard nur erinnern (keine Übersetzung), wahlweise lokal übersetzen – nichts geht in die Cloud',
+  JSON.stringify(b114),
+);
 // Beta 109: LM Studio hat keine Werkzeuge – Wetter wird vorab geholt und mitgegeben
 const b109 = await page.evaluate(async () => {
   const app = window.__app;
