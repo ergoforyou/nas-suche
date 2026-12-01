@@ -1295,6 +1295,8 @@ async function send(text) {
   if (nach && nach !== DEVICE) return handoff(text, nach);
   // „Was gab's Neues?“: was seit dem letzten Blick auf diesem Gerät dazukam, geht mit an die Figur
   state.newsCtx = BRAIN && newsRequest(text) ? newsSince(state.seenBefore || Date.now() - 86400e3) : null;
+  // LM Studio: Werkzeuge nur mitgeben, wenn die Frage danach klingt (sonst bleibt Qwen eher deutsch)
+  state.lmToolsNow = state.settings.provider === 'lmstudio' ? lmWantsTools(text) || !!pendingAttachments.length : null;
   // LM Studio hat keine Werkzeuge: bei Rechercheaufträgen vorab im Internet suchen
   state.webCtx = state.settings.provider === 'lmstudio' ? await localPrefetch(text) : null;
   if (PRIV && realtimeCommand(text) === 'an' && desktop.realtimeConnect && !pendingAttachments.length) {
@@ -1403,7 +1405,39 @@ async function send(text) {
   // Rolle absichern: Sätze, mit denen die Figur aus der Rolle fällt, werden weder gesprochen noch angezeigt
   const guardRole = guardsRole(text);
   const slipped = [];
+  // Satz zeigen/sprechen (mood/gesture schon beim Eintreffen bestimmt – bei der satzweisen Übersetzung kommt er später dran)
+  const voiceSentence = (s, mood, gesture) => {
+    if (!speak) {
+      if (state.settings.bubble !== 'aus') showBubble(s);
+      if (gesture) playGesture(gesture);
+      return mood && setMood(mood);
+    }
+    state.spoken = (state.spoken + ' ' + s).slice(-1500); // für den Echo-Filter im Live-Gespräch
+    tts.enqueue(s, { mood, text: s, gesture });
+  };
+  // Satzweise Übersetzung (ChatGPT): jeder fertige Satz wird sofort geprüft – deutsch geht direkt raus, englisch wird
+  // einzeln übersetzt (ca. ½ s), alles in der richtigen Reihenfolge. Die Figur spricht ab dem ersten Satz statt erst nach
+  // der ganzen Antwort.
+  let trChain = Promise.resolve();
+  let deText = '';
+  let trCount = 0;
   const splitter = new SentenceSplitter((s) => {
+    if (streamTr) {
+      if (guardRole && isOutOfRole(s)) return void slipped.push(s);
+      const mood = moods.tagged ? moods.current : (guessed = guessMood(s) ?? guessed) ?? baseMood();
+      const gesture = moods.takeGesture();
+      const en = looksEnglishSentence(s);
+      if (en && !trCount++) logEv('SPRACHE', 'Englische Sätze – werden einzeln übersetzt (ChatGPT)');
+      const p = en ? translateSentence(s) : Promise.resolve(s);
+      trChain = trChain
+        .then(() => p)
+        .then((de) => {
+          deText += (deText ? ' ' : '') + String(de).trim();
+          if (trCount) renderTimer ??= setTimeout(render, 60);
+          voiceSentence(de, mood, gesture);
+        });
+      return;
+    }
     // Deutsch-Wache: kippt die Antwort mitten drin ins Englische, ab diesem Satz still mitschreiben und am Ende
     // nur den Rest übersetzen (der deutsche Anfang bleibt, wie er war)
     if (langGate && !translating && looksEnglishSentence(s)) {
@@ -1422,19 +1456,16 @@ async function send(text) {
     // ohne eigene Stimmung im Satz: Grundton aus der Tagesstimmung (Privat)
     const mood = moods.tagged ? moods.current : (guessed = guessMood(s) ?? guessed) ?? baseMood();
     const gesture = moods.takeGesture();
-    if (!speak) {
-      if (state.settings.bubble !== 'aus') showBubble(s);
-      if (gesture) playGesture(gesture);
-      return mood && setMood(mood);
-    }
-    state.spoken = (state.spoken + ' ' + s).slice(-1500); // für den Echo-Filter im Live-Gespräch
-    tts.enqueue(s, { mood, text: s, gesture });
+    voiceSentence(s, mood, gesture);
   });
   // Deutsch-Wache (LM Studio/eigener Server): die ersten Worte prüfen, bevor etwas gezeigt oder gesprochen wird; ist es
   // Englisch, still mitschreiben und am Ende übersetzen lassen – angezeigt und vorgelesen wird dann die deutsche Fassung
   const langGate =
     (state.settings.provider === 'lmstudio' || state.settings.provider === 'eigen') && persona().language !== 'en' && ['lokal', 'openai'].includes(deutschWache());
-  let gateOpen = !langGate;
+  // ChatGPT übersetzt schnell genug für jeden einzelnen Satz; das eigene Modell ist dafür zu langsam (es schreibt ja
+  // gerade selbst) – dort wie bisher am Ende
+  const streamTr = langGate && deutschWache() === 'openai' && !LOCAL_ONLY && !state.settings.offline;
+  let gateOpen = !langGate || streamTr;
   let gateBuf = '';
   let translating = false;
   let translateFrom = 0;
@@ -1450,9 +1481,10 @@ async function send(text) {
   let renderTimer = null;
   const render = () => {
     renderTimer = null;
-    fillBubble(bubble, 'assistant', answer.trimStart());
+    const shown = streamTr && trCount ? deText : answer;
+    fillBubble(bubble, 'assistant', shown.trimStart());
     $('chat').scrollTop = $('chat').scrollHeight;
-    output.update(answer);
+    output.update(shown);
   };
 
   const finish = (error) => {
@@ -1659,7 +1691,20 @@ async function send(text) {
         created.push(ev.payload);
         status(`Datei erstellt: ${ev.payload.name}`);
       } else if (ev.type === 'error') finish(ev.payload);
-      else {
+      else if (streamTr) {
+        // satzweise übersetzt: Rest durchschieben, auf die letzten Übersetzungen warten, dann die deutsche Fassung zeigen
+        const rest = filter(think.flush()) + moods.flush();
+        answer += rest;
+        splitter.push(rest);
+        splitter.flush();
+        trChain.finally(() => {
+          if (trCount) {
+            answer = deText;
+            logEv('SPRACHE', `${trCount} Satz/Sätze übersetzt`);
+          }
+          finish();
+        });
+      } else {
         // Antwort war kurz (unter 80 Zeichen): jetzt prüfen
         if (!gateOpen) {
           gateOpen = true;
@@ -1748,6 +1793,13 @@ async function openaiGerman(text) {
       },
     );
   });
+}
+/** Einen englischen Satz mit ChatGPT übersetzen (für die satzweise Übersetzung); geht es nicht, bleibt der Satz. */
+async function translateSentence(s) {
+  const de = await withLimit(openaiGerman(s), 8000, '');
+  const f = new ThinkFilter();
+  const out = (f.push(String(de ?? '')) + f.flush()).trim();
+  return out || s;
 }
 /** Englische Antwort ins Deutsche bringen: mit ChatGPT oder lokal mit dem eigenen Modell (je nach Einstellung). '' = ging nicht. */
 async function toGerman(text) {
@@ -7783,7 +7835,12 @@ $('areaCopyKeys').onclick = async () => {
 let savedIndex = null;
 const SAVED_MAX = 500;
 // LM Studio (PC und Handy) bekommt eine Auswahl der Werkzeuge (abschaltbar: ⚙ → Verbindung)
-const lmToolsOn = () => state.settings.provider === 'lmstudio' && state.settings.lmTools !== false;
+// – aber nur, wenn die Frage danach klingt: die (englische) Werkzeug-Anleitung, die LM Studio dann mitschickt, zieht Qwen
+// sonst beim normalen Plaudern ins Englische
+const lmToolsOn = () => state.settings.provider === 'lmstudio' && state.settings.lmTools !== false && state.lmToolsNow !== false;
+const LM_TOOL_RE =
+  /\b(such\w*|recherch\w*|googl\w*|internet|online|im netz|nachschau\w*|nachguck\w*|find\w* (heraus|raus)|aktuell\w*|heute|morgen|gestern|wetter|regen|temperatur|nachrichten|news|verkehr|stau|notiz\w*|notier\w*|merk\w*|erinner\w*|timer|wecker|termin\w*|kalender|aufgabe\w*|to-?do|wissen|gespeichert\w*|gedächtnis|vergiss|weißt du noch|haben wir|hatten wir|letzte woche|claude|cowork|wie geht das|wo finde ich|einstell\w*|app|preis\w*|kostet|öffnungszeit\w*|wann|wer ist|wer war|was ist|stimmt es)\b/i;
+const lmWantsTools = (text) => LM_TOOL_RE.test(String(text ?? ''));
 const appToolsActive = () => !LOCAL_ONLY && (state.settings.provider === 'anthropic' || state.settings.provider === 'openai' || lmToolsOn());
 function rebuildSaved() {
   savedIndex = buildIndex({ docs: (state.saved ?? []).map((e) => ({ name: e.title, entry: e, chunks: chunkText(e.text, 1600) })) });
@@ -13749,6 +13806,7 @@ window.__app = {
   localPrefetch,
   deutschWache,
   toGerman,
+  lmWantsTools,
   setTranslateModel: (m) => (translateModel = m),
   voiceHeld,
   touchVoiceHold,

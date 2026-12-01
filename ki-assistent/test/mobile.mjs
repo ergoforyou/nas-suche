@@ -4076,6 +4076,54 @@ check(
   'Deutsch-Wache: wahlweise Übersetzung mit ChatGPT (schnelles Modell)',
   JSON.stringify(b114),
 );
+// Beta 117: satzweise Übersetzung (ChatGPT) – deutsche Sätze gehen sofort raus, englische einzeln übersetzt, Reihenfolge
+// bleibt; Werkzeuge für LM Studio nur, wenn die Frage danach klingt
+await page.evaluate(() => (window.__app.state.busy = false));
+const b117 = await page.evaluate(async () => {
+  const app = window.__app;
+  const keep = { chat: window.desktop.chat, provider: app.state.settings.provider, model: app.state.settings.model, dw: app.state.settings.deutschWache, enq: app.tts.enqueue, speak: app.state.settings.speak };
+  const reqs = [];
+  const spoken = [];
+  app.tts.enqueue = (s) => spoken.push(s);
+  app.state.settings.speak = true;
+  window.desktop.chat = (req, on) => {
+    reqs.push(req);
+    const tr = /Übersetze den folgenden Text ins Deutsche/.test(req.messages?.[0]?.content ?? '');
+    const parts = tr
+      ? ['Das ist eine gute Idee, und du solltest es mit deinen Freunden ausprobieren.']
+      : ['Ein Grillabend ist eine prima Sache, da bin ich sofort dabei. ', 'That is a good idea and you should try it with your friends. ', 'Bring genug Würstchen mit!'];
+    let i = 0;
+    const tick = () => (i < parts.length ? (on({ type: 'delta', payload: parts[i++] }), setTimeout(tick, tr ? 150 : 20)) : on({ type: 'done' }));
+    setTimeout(tick, 20);
+    return Promise.resolve();
+  };
+  app.state.settings.provider = 'lmstudio';
+  app.state.settings.model = 'test-modell';
+  app.state.settings.deutschWache = 'openai';
+  app.setTranslateModel('gpt-4.1-mini');
+  app.state.busy = false;
+  await app.send('Was hältst du von einem Grillabend?');
+  for (let k = 0; k < 50 && app.state.busy; k++) await new Promise((r) => setTimeout(r, 100));
+  const main = reqs.find((r) => r.provider === 'lmstudio');
+  const out = {
+    last: app.history().at(-1)?.content,
+    spoken: [...spoken],
+    tr: reqs.filter((r) => r.provider === 'openai').length,
+    toolsChat: !!main?.appTools,
+    toolsSearch: app.lmWantsTools('Wann öffnet der Weihnachtsmarkt?'),
+  };
+  app.setTranslateModel(null);
+  app.tts.enqueue = keep.enq;
+  Object.assign(window.desktop, { chat: keep.chat });
+  Object.assign(app.state.settings, { provider: keep.provider, model: keep.model, deutschWache: keep.dw, speak: keep.speak });
+  return out;
+});
+check(
+  b117.tr === 1 && /^Ein Grillabend.*dabei\..*gute Idee.*Würstchen/s.test(b117.spoken.join(' ')) && !/That is/.test(b117.spoken.join(' ')) &&
+    /^Ein Grillabend.*gute Idee.*Würstchen/s.test(b117.last ?? '') && !/That is/.test(b117.last ?? '') && !b117.toolsChat && b117.toolsSearch,
+  'Satzweise Übersetzung in Reihenfolge, Werkzeuge nur bei passenden Fragen',
+  JSON.stringify(b117),
+);
 // Beta 109: LM Studio hat keine Werkzeuge – Wetter wird vorab geholt und mitgegeben
 const b109 = await page.evaluate(async () => {
   const app = window.__app;
