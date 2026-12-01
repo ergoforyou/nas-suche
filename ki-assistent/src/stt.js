@@ -39,6 +39,12 @@ export class SpeechInput {
       this.processor?.disconnect();
     } catch {}
     const wasOpen = !!this.stream;
+    if (this.stream?.native) {
+      try {
+        globalThis.KIDevice?.callMicStop?.();
+      } catch {}
+      if (globalThis.__kiPcmSink === this) globalThis.__kiPcmSink = null;
+    }
     this.stream?.getTracks().forEach((t) => t.stop());
     this.ctx?.close().catch(() => {});
     this.stream = null;
@@ -111,10 +117,13 @@ export class SpeechInput {
     // mit Auto/Headset immer im Gesprächsmodus öffnen: jeder Wechsel (Aktivierungswort ↔ Gespräch) würde sonst den
     // „Anruf“ beenden und neu aufbauen – dabei bleibt das Mikrofon gern ganz hängen
     aec = aec || !!this.forceAec;
-    if (this.stream && this.micAec === aec) return;
+    if (this.stream && this.micAec === aec && !!this.stream.native === !!this.useNative?.()) return;
     if (this.stream) this.closeMic();
     this.micAec = aec;
     this.onMicOpen?.(aec); // Handy: Headset als Sprechgerät wählen, bevor das Mikrofon aufgeht (nur fürs Gespräch)
+    // Gespräch mit Headset/Auto (Anruf): Mikrofon im Android-Teil der App – die Browser-Schicht fasst weder Mikrofon noch
+    // Telefonie-Modus an, nichts schaltet dazwischen um
+    if (this.useNative?.() && this.openNative()) return;
     const audio = { channelCount: 1, echoCancellation: aec, noiseSuppression: aec, autoGainControl: true };
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: this.deviceId ? { ...audio, deviceId: { exact: this.deviceId } } : audio });
@@ -146,6 +155,37 @@ export class SpeechInput {
     src.connect(this.processor);
     this.processor.connect(this.ctx.destination);
     this.processor.onaudioprocess = (ev) => this.handleAudio(ev.inputBuffer.getChannelData(0));
+  }
+
+  /** Mikrofon im Android-Teil öffnen; die 16-kHz-Häppchen kommen über window.__kiPcm. false = ging nicht. */
+  openNative() {
+    let ok = false;
+    try {
+      ok = !!globalThis.KIDevice?.callMicStart?.();
+    } catch {}
+    if (!ok) return false;
+    this.stream = { native: true, getTracks: () => [], getAudioTracks: () => [] };
+    globalThis.__kiPcmSink = this;
+    globalThis.__kiPcm ??= (b64) => {
+      const sink = globalThis.__kiPcmSink;
+      if (!sink?.stream?.native) return;
+      const bin = atob(b64);
+      const n = bin.length >> 1;
+      const f = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+        if (v >= 0x8000) v -= 0x10000;
+        f[i] = v / 32768;
+      }
+      sink.handleAudio(f);
+    };
+    this.zeroMs = 0;
+    this.activeLabel = 'Gesprächsweg (Headset/Auto)';
+    this.activeId = 'native';
+    this.onMicActive?.(this.activeLabel, false);
+    this.ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
+    this.processor = null;
+    return true;
   }
 
   /**

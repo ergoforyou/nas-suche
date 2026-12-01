@@ -510,6 +510,9 @@ const stt = new SpeechInput({
 // Handy: Headset als Sprechgerät, solange das Mikrofon offen ist (sonst käme der Ton aus dem Handy)
 function voiceRoute(on) {
   if (!MOBILE || !window.KIDevice?.voiceRoute) return;
+  try {
+    window.KIDevice.setCallPref?.(state.settings.anrufModus !== false);
+  } catch {}
   const name = window.KIDevice.voiceRoute(!!on && state.settings.btHeadset !== false) || '';
   if (on && name !== (state.voiceDevice ?? '')) {
     logEv('AUDIO', name ? `Sprechgerät: ${name}` : 'Sprechgerät: Handy');
@@ -531,6 +534,37 @@ function voiceRoute(on) {
   if (el) el.textContent = state.voiceDevice ? `Zuletzt verwendet: ${state.voiceDevice}.` : '';
   renderAudioChip();
 }
+// ---- Gesprächsweg (Beta 118): mit Headset/Auto meldet sich das Gespräch bei Android als Anruf an; Mikrofon und Stimme
+// laufen dann im Android-Teil der App (nichts schaltet mehr zwischen Telefon- und Normalmodus um)
+let callSupported = null;
+function callWay() {
+  if (!MOBILE || state.settings.anrufModus === false || state.settings.btHeadset === false) return false;
+  if (!state.routeOn || !(state.voiceDevice || state.audio?.comm)) return false;
+  if (callSupported == null) {
+    try {
+      callSupported = !!JSON.parse(window.KIDevice?.callState?.() || '{}').supported;
+    } catch {
+      callSupported = false;
+    }
+  }
+  return callSupported;
+}
+stt.useNative = callWay;
+tts.useNative = callWay;
+window.__kiCall = (what) => {
+  logEv('AUDIO', `Gesprächsweg: ${what}`);
+  if (what === 'aufgelegt') {
+    // am Auto/Headset aufgelegt: Gespräch beenden wie mit 📞
+    tts.stop();
+    if (state.dictation) stopDictation();
+    if (state.drive) setDrive(false);
+    else if (state.settings.handsFree) setHandsFree(false);
+    voiceHoldUntil = 0;
+    stt.closeMic();
+    status('📞 Aufgelegt – Gespräch beendet.');
+  } else if (what === 'abgelehnt') status('📞 Android hat den Gesprächsweg abgelehnt – es geht wie bisher weiter.');
+  renderAudioChip();
+};
 /** Gespräch läuft (Live oder Fahrmodus) und ein Sprechgerät ist verbunden? */
 const voiceSession = () => MOBILE && (state.settings.handsFree || state.drive);
 // Dauerverbindung mit Headset/Auto: nach dem Sprechen die Verbindung („Anruf“) eine Weile halten, statt sie nach jeder
@@ -4535,6 +4569,7 @@ function fillSettings() {
   $('phFloat').checked = !!s.floatOverlay;
   $('phBtHeadset').checked = s.btHeadset !== false;
   $('phBtHold').value = String(s.btHoldMin ?? 5);
+  $('phAnruf').checked = s.anrufModus !== false;
   $('phFloatDock').checked = s.floatDock !== false;
   $('avTod').checked = s.todMood !== false;
   $('kbUse').checked = s.kbUse !== false;
@@ -11239,6 +11274,14 @@ $('phFloat').onchange = (e) => {
   refreshFloat();
 };
 $('phBattery').onclick = () => dev()?.askBatteryExempt?.();
+$('phAnruf').onchange = (e) => {
+  state.settings.anrufModus = e.target.checked;
+  save();
+  try {
+    window.KIDevice?.setCallPref?.(e.target.checked);
+  } catch {}
+  if (stt.stream) stt.restartMic().catch(() => {});
+};
 $('phBtHold').onchange = (e) => {
   state.settings.btHoldMin = Number(e.target.value);
   save();
@@ -13810,6 +13853,8 @@ window.__app = {
   setTranslateModel: (m) => (translateModel = m),
   voiceHeld,
   touchVoiceHold,
+  callWay,
+  resetCallSupported: () => (callSupported = null),
   stripOrphanThink,
   webResearch,
   webPrefetch,

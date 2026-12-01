@@ -253,6 +253,8 @@ const PERMS = [
   // Privat: Bildschirm fragen (ein Bildschirmfoto nach Android-Freigabe)
   'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION',
   ['android.permission.BLUETOOTH', 30],
+  // Gespräch mit Headset/Auto als selbst verwalteter Anruf (nichts wird gewählt; keine Rückfrage beim Nutzer)
+  'android.permission.MANAGE_OWN_CALLS',
 ];
 for (const entry of PERMS) {
   const [perm, maxSdk] = Array.isArray(entry) ? entry : [entry];
@@ -294,6 +296,15 @@ if (!xml.includes('android.intent.action.SEND')) {
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/ki_shortcuts" />
 `;
   xml = xml.replace(/(<category android:name="android.intent.category.LAUNCHER" \/>\s*<\/intent-filter>)/, `$1\n${filters}`);
+}
+if (!xml.includes('KICallService')) {
+  xml = xml.replace('</application>', `        <service android:name=".KICallService" android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
+    </application>`);
 }
 if (!xml.includes('KIConversationService')) {
   const parts = `

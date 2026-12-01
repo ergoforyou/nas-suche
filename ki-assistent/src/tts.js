@@ -340,7 +340,15 @@ export class SpeechOutput {
     const analyser = this.ctx.createAnalyser();
     analyser.fftSize = 512;
     src.connect(analyser);
-    analyser.connect(this.ctx.destination);
+    // Gespräch mit Headset/Auto (Anruf): hörbar über den Gesprächsweg im Android-Teil – hier nur stumm mitlaufen lassen
+    // (für Mundbewegung und Zeitpunkt)
+    const native = this.useNative?.() && this.playNative(pcm, sampleRate);
+    if (native) {
+      const mute = this.ctx.createGain();
+      mute.gain.value = 0;
+      analyser.connect(mute);
+      mute.connect(this.ctx.destination);
+    } else analyser.connect(this.ctx.destination);
     const samples = new Float32Array(analyser.fftSize);
     const spec = new Float32Array(analyser.frequencyBinCount);
     const hz = this.ctx.sampleRate / analyser.fftSize;
@@ -422,8 +430,38 @@ export class SpeechOutput {
     globalThis.speechSynthesis?.resume();
   }
 
+  /** Satz über den Gesprächsweg (Android, Anruf) abspielen: als 16-Bit-PCM mit höchstens 24 kHz. false = ging nicht. */
+  playNative(pcm, sampleRate) {
+    try {
+      const dev = globalThis.KIDevice;
+      if (!dev?.callPlay) return false;
+      const step = sampleRate > 24000 ? Math.round(sampleRate / 24000) : 1;
+      const rate = Math.round(sampleRate / step);
+      const n = Math.floor(pcm.length / step);
+      const bytes = new Uint8Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        let v = 0;
+        for (let k = 0; k < step; k++) v += pcm[i * step + k];
+        v = Math.max(-1, Math.min(1, v / step));
+        const x = Math.round(v * 32767);
+        bytes[2 * i] = x & 0xff;
+        bytes[2 * i + 1] = (x >> 8) & 0xff;
+      }
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      dev.callPlay(btoa(bin), rate);
+      return true;
+    } catch (e) {
+      console.warn('Stimme über Gesprächsweg:', e);
+      return false;
+    }
+  }
+
   /** Alles sofort abbrechen (z. B. wenn der Nutzer dazwischenredet). */
   stop() {
+    try {
+      if (this.useNative?.()) globalThis.KIDevice?.callPlayStop?.();
+    } catch {}
     this.held = false;
     this.ctx?.resume().catch(() => {});
     this.generation++;

@@ -1539,6 +1539,54 @@ const stageRes = await page.evaluate(() => {
   return { afterDbl, afterBtn: { h: app.state.settings.stageHeight, css: css() } };
 });
 check(stageRes.afterDbl.h == null && !stageRes.afterDbl.css && stageRes.afterBtn.h == null && !stageRes.afterBtn.css, 'Bühne: Doppeltippen auf die Trennlinie bzw. Zurücksetzen-Knopf stellt die Standardgröße her', JSON.stringify(stageRes));
+// Beta 118: Gesprächsweg – mit Headset/Auto Mikrofon und Stimme über den Android-Teil (Anruf), Auflegen beendet Live
+const callRes = await page.evaluate(async () => {
+  const app = window.__app;
+  const had = window.KIDevice;
+  const log = [];
+  window.KIDevice = {
+    ...(had ?? {}),
+    voiceRoute: (on) => (log.push(`route:${on}`), on ? 'Golf' : ''),
+    setCallPref: (on) => log.push(`pref:${on}`),
+    callState: () => JSON.stringify({ supported: true }),
+    callMicStart: () => (log.push('mic:an'), true),
+    callMicStop: () => log.push('mic:aus'),
+    callPlay: (b64, rate) => log.push(`play:${rate}:${b64.length > 10}`),
+    callPlayStop: () => log.push('play:stop'),
+  };
+  app.resetCallSupported();
+  const keep = { hf: app.state.settings.handsFree, dev: app.state.voiceDevice };
+  const gum = navigator.mediaDevices.getUserMedia;
+  let usedGum = 0;
+  navigator.mediaDevices.getUserMedia = async (...a) => (usedGum++, gum.apply(navigator.mediaDevices, a));
+  app.state.settings.handsFree = true;
+  app.state.voiceDevice = 'Golf';
+  await app.stt.ensureMic(true);
+  const native = !!app.stt.stream?.native;
+  let lvl = 0;
+  const origLevel = app.stt.onLevel;
+  app.stt.onLevel = (v) => (lvl = v);
+  const pcm = new Int16Array(1600).map((_, i) => Math.round(Math.sin(i / 5) * 8000));
+  window.__kiPcm(btoa(String.fromCharCode(...new Uint8Array(pcm.buffer))));
+  app.stt.onLevel = origLevel;
+  const ok = app.tts.playNative(new Float32Array(48000).fill(0.1), 48000);
+  window.__kiCall('aufgelegt');
+  const after = { hf: app.state.settings.handsFree, mic: !!app.stt.stream };
+  navigator.mediaDevices.getUserMedia = gum;
+  app.state.settings.handsFree = keep.hf;
+  app.state.voiceDevice = keep.dev;
+  app.stt.forceAec = false;
+  if (had) window.KIDevice = had;
+  else delete window.KIDevice;
+  app.resetCallSupported();
+  return { native, usedGum, lvl: +lvl.toFixed(3), ok, after, log };
+});
+check(
+  callRes.native && callRes.usedGum === 0 && callRes.lvl > 0.05 && callRes.ok && callRes.log.includes('play:24000:true') && callRes.log.includes('mic:an') &&
+    callRes.log.includes('mic:aus') && !callRes.after.hf && !callRes.after.mic,
+  'Gesprächsweg: Mikrofon und Stimme über den Android-Teil (Anruf), Auflegen beendet das Gespräch',
+  JSON.stringify(callRes),
+);
 check(audioRes.afterZeros === 1 && audioRes.capped === 3 && /hängt/.test(audioRes.msg), 'Sprachkette: hängendes Mikrofon (nur Nullen) wird neu geöffnet – höchstens 3× in 2 Minuten', JSON.stringify(audioRes));
 // Gmail (Privat): Mail-Format, Klartext, Senden nur nach Rückfrage der App, Werkzeuge nur mit Freigabe
 {

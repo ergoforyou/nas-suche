@@ -446,7 +446,7 @@ public class MainActivity extends BridgeActivity {
             // Telefonie-Modus ohne echtes Telefonat: WhatsApp & Co. – oder unser eigenes Mikrofon (die WebView schaltet ihn beim
             // Öffnen selbst ein). Nur als Anruf werten, wenn die App das Mikrofon nicht selbst hält (auch nicht kurz zuvor)
             // und der Modus mindestens 3 Sekunden besteht – sonst schaltet sich das Gespräch selbst ab und wieder an
-            boolean mine = callMode || voiceWanted || ownMic || System.currentTimeMillis() < ownMicUntil;
+            boolean mine = callMode || voiceWanted || ownMic || KICall.active || KICall.wanted || System.currentTimeMillis() < ownMicUntil;
             boolean comm = m == android.media.AudioManager.MODE_IN_COMMUNICATION && !mine;
             commTicks = comm ? commTicks + 1 : 0;
             boolean call = real || commTicks >= 3;
@@ -513,6 +513,7 @@ public class MainActivity extends BridgeActivity {
         return true;
     }
     private volatile boolean audioShutdown;
+    private volatile boolean callPref = true;
     private android.media.AudioDeviceCallback deviceCallback;
     private android.media.AudioManager.OnCommunicationDeviceChangedListener commCallback;
     private android.content.BroadcastReceiver scoReceiver;
@@ -525,6 +526,8 @@ public class MainActivity extends BridgeActivity {
     void shutdownAudio() {
         audioShutdown = true;
         voiceWanted = false;
+        KICall.end();
+        KICall.micStop();
         audioHandler.removeCallbacksAndMessages(null);
         android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (am == null) return;
@@ -1291,8 +1294,52 @@ public class MainActivity extends BridgeActivity {
             voiceWanted = on;
             if (on) routeRetries = 0;
             String name = routeVoice(on);
+            // Headset/Auto: als Anruf bei Android anmelden – hält die Sprechverbindung durchgehend
+            if (on && !name.isEmpty() && callPref) KICall.start(MainActivity.this);
+            else if (!on && (KICall.wanted || KICall.active)) KICall.end();
             notifyAudio();
             return name;
+        }
+
+        /** Gespräch mit Headset/Auto als Anruf führen (Einstellung, Standard an)? */
+        @JavascriptInterface
+        public void setCallPref(boolean on) {
+            callPref = on;
+            if (!on && (KICall.wanted || KICall.active)) KICall.end();
+        }
+
+        /** Läuft gerade der Gesprächsweg (Anruf)? JSON: active, wanted, route, supported. */
+        @JavascriptInterface
+        public String callState() {
+            try {
+                return new JSONObject().put("active", KICall.active).put("wanted", KICall.wanted).put("route", KICall.route)
+                    .put("supported", KICall.supported()).toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        /** Mikrofon im Android-Teil öffnen (Häppchen kommen über window.__kiPcm). */
+        @JavascriptInterface
+        public boolean callMicStart() {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+            return KICall.micStart(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void callMicStop() {
+            KICall.micStop();
+        }
+
+        /** Sprache (16-Bit-PCM, Base64) über den Gesprächsweg abspielen. */
+        @JavascriptInterface
+        public void callPlay(String b64, int rate) {
+            KICall.play(b64, rate);
+        }
+
+        @JavascriptInterface
+        public void callPlayStop() {
+            KICall.playStop();
         }
 
         /** Was gerade als Mikrofon/Ton aktiv ist (JSON: comm, bt, media, call, wanted). */
