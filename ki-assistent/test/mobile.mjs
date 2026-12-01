@@ -4048,19 +4048,27 @@ const b114 = await page.evaluate(async () => {
     for (let k = 0; k < 50 && app.state.busy; k++) await new Promise((r) => setTimeout(r, 100));
     return { last: app.history().at(-1)?.content, reqs: reqs.map((r) => ({ p: r.provider, m: r.model })), tr: reqs.filter((r) => /Übersetze den folgenden Text ins Deutsche/.test(r.messages?.[0]?.content ?? '')).length, nudge: /Antworte ausschließlich auf Deutsch/.test(JSON.stringify(reqs[0]?.messages ?? '')) };
   };
-  const remind = await run(undefined, 'Wie wird das Wetter morgen früh?');
+  const remind = await run('erinnern', 'Wie wird das Wetter morgen früh?');
   const lokal = await run('lokal', 'Und am Nachmittag?');
   app.setTranslateModel('gpt-4.1-mini');
   const oa = await run('openai', 'Und am Abend?');
   app.setTranslateModel(null);
   Object.assign(window.desktop, { chat: keep.chat });
   Object.assign(app.state.settings, { provider: keep.provider, model: keep.model, deutschWache: keep.dw });
-  return { remind, lokal, oa, def: (delete app.state.settings.deutschWache, app.deutschWache()) };
+  const v = app.persona().voice;
+  const keepEng = v.engine;
+  delete app.state.settings.deutschWache;
+  v.engine = 'piper';
+  const defLocal = app.deutschWache();
+  v.engine = 'cloud';
+  const defOa = app.deutschWache();
+  v.engine = keepEng;
+  return { remind, lokal, oa, defLocal, defOa };
 });
 check(
-  b114.def === 'erinnern' && b114.remind.tr === 0 && b114.remind.nudge && /sunny/.test(b114.remind.last ?? '') &&
+  b114.defLocal === 'lokal' && b114.defOa === 'openai' && b114.remind.tr === 0 && b114.remind.nudge && /sunny/.test(b114.remind.last ?? '') &&
     b114.lokal.tr === 1 && b114.lokal.reqs.every((r) => r.p === 'lmstudio') && /morgen wird es sonnig/.test(b114.lokal.last ?? ''),
-  'Deutsch-Wache: Standard nur erinnern (keine Übersetzung), wahlweise lokal übersetzen – nichts geht in die Cloud',
+  'Deutsch-Wache: Standard übersetzt (ChatGPT bei OpenAI-Stimme, sonst lokal); „nur erinnern“ übersetzt nicht',
   JSON.stringify(b114),
 );
 check(

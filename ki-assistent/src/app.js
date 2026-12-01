@@ -1704,14 +1704,17 @@ async function send(text) {
   );
 }
 /**
- * Deutsch-Wache für LM Studio/eigenen Server: 'erinnern' (Standard: Sprachregel an jeder Frage, keine Übersetzung, keine
+ * Deutsch-Wache für LM Studio/eigenen Server: 'erinnern' (nur Sprachregel an jeder Frage, keine Übersetzung, keine
  * Verzögerung), 'lokal' (englische Teile übersetzt das eigene Modell – bleibt lokal, aber langsamer), 'openai'
  * (übersetzt ein schnelles ChatGPT-Modell – geht nur der englische Antwortteil zu OpenAI, wohin er mit der OpenAI-Stimme
  * ohnehin zum Vorlesen geht), 'aus'.
  */
 function deutschWache() {
-  const m = state.settings.deutschWache ?? (state.settings.forceGerman === false ? 'aus' : 'erinnern');
-  return ['erinnern', 'lokal', 'openai', 'aus'].includes(m) ? m : 'erinnern';
+  // Standard: übersetzen – mit ChatGPT, wenn die Persona ohnehin mit der OpenAI-Stimme spricht (der Text geht dann
+  // sowieso dorthin), sonst lokal. „Nur erinnern“ als Standard (Beta 114/115) ließ Qwen zu oft englisch antworten.
+  const def = !LOCAL_ONLY && persona()?.voice?.engine === 'cloud' ? 'openai' : 'lokal';
+  const m = state.settings.deutschWache ?? (state.settings.forceGerman === false ? 'aus' : def);
+  return ['erinnern', 'lokal', 'openai', 'aus'].includes(m) ? m : def;
 }
 /** Überlegungen eines Denkmodells ohne Anfangsmarke (nur „</think>“ steht im Text) abschneiden. */
 const stripOrphanThink = (t) => (String(t).includes('</think>') ? String(t).slice(String(t).lastIndexOf('</think>') + 8).replace(/^\s+/, '') : String(t));
@@ -7485,6 +7488,10 @@ async function init() {
   if (!LOCAL_ONLY) $('btnCamera').hidden = !MOBILE || state.settings.provider !== 'anthropic';
   desktop.setOffline(state.settings.offline);
 
+  if (!state.settings.dwMigr116) {
+    if (state.settings.deutschWache === 'erinnern') delete state.settings.deutschWache;
+    state.settings.dwMigr116 = true;
+  }
   if (state.settings.stageHeight) {
     // am Handy versehentlich ganz klein gezogen: auf das Mindestmaß anheben
     if (state.settings.stageHeight < stageMinH()) state.settings.stageHeight = stageMinH();
