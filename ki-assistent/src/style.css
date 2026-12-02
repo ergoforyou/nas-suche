@@ -633,3 +633,8 @@ body.dictating #input { outline: 2px solid var(--danger); }
 .transfer-row .tr-parts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 6px; }
 .transfer-row .tr-parts label { display: flex; align-items: center; gap: 4px; font-size: 0.9em; }
 .transfer-row .tr-new { color: var(--accent, #2a7); font-weight: 600; }
+
+/* Video-Freisteller (eigenes Fenster): nur das Werkzeug */
+.freisteller body > *:not(#freiBox):not(#vtool) { display: none !important; }
+#freiBox { max-width: 640px; margin: 40px auto; padding: 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+#freiBox h2 { margin-top: 0; }

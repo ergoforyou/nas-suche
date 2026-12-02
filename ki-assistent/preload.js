@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld('desktop', {
   ttsCloudSpeak: (opts) => ipcRenderer.invoke('tts:cloud:speak', opts),
   transcribeCloud: (audio, language, model, opts = {}) => ipcRenderer.invoke('stt:cloud', { audio, language, model, ...opts }),
   pickSaveTarget: (name) => ipcRenderer.invoke('file:pickTarget', { name }),
+  openFreisteller: () => ipcRenderer.invoke('freisteller:open'),
   writeSaveTarget: (target, bytes) => ipcRenderer.invoke('file:writeTarget', { target, bytes }),
   googleStatus: () => ipcRenderer.invoke('google:status'),
   googleConnect: (opts) => ipcRenderer.invoke('google:connect', opts),

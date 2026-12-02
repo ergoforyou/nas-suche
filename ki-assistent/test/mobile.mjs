@@ -4462,6 +4462,24 @@ const fl = await page.evaluate(async () => {
   return out;
 });
 check(fl.corner === 0 && /rgba\(0, 0, 0, 0\)|transparent/.test(fl.body) && fl.chat === 'none', 'Schwebende Figur: nur Figur, Hintergrund durchsichtig', JSON.stringify(fl));
+// Beta 120: Video-Freisteller (eigenes Fenster) – nur das Werkzeug ist zu sehen, Assistent-Einstellungen aus
+const frei = await page.evaluate(() => {
+  const app = window.__app;
+  const keep = { hf: app.state.settings.handsFree, wake: app.state.settings.wakeOn, speak: app.state.settings.speak };
+  app.startFreisteller();
+  const box = document.getElementById('freiBox');
+  const out = {
+    box: !!box && getComputedStyle(box).display !== 'none',
+    chat: getComputedStyle(document.getElementById('chat')).display,
+    pick: !!document.getElementById('freiPick'),
+    off: !app.state.settings.handsFree && !app.state.settings.wakeOn && !app.state.settings.speak,
+  };
+  box?.remove();
+  document.documentElement.classList.remove('freisteller');
+  Object.assign(app.state.settings, { handsFree: keep.hf, wakeOn: keep.wake, speak: keep.speak });
+  return out;
+});
+check(frei.box && frei.chat === 'none' && frei.pick && frei.off, 'Video-Freisteller: eigenes Fenster zeigt nur das Werkzeug, Assistent bleibt aus', JSON.stringify(frei));
 check(!errors.length, 'keine Skriptfehler', errors.join(' | '));
 await browser.close();
 server.close();

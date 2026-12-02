@@ -408,6 +408,8 @@ const BOOT = (() => {
   }
 })();
 const SAFE = BOOT.safe;
+// Video-Freisteller: dieselbe App in einem eigenen Fenster (Start mit --freisteller), nur zum Freistellen von Videos
+const FREISTELLER = !MOBILE && new URLSearchParams(location.search).has('freisteller');
 
 const persona = () => state.personas.find((p) => p.id === state.activeId) ?? state.personas[0];
 const history = () => (state.history[persona().id] ??= []);
@@ -5651,6 +5653,11 @@ function resetStageHeight() {
   state.settings.stageHeight = null;
   document.documentElement.style.removeProperty('--stage-h');
 }
+$('avFreisteller').onclick = () => {
+  if (!desktop.openFreisteller) return status('Den Video-Freisteller gibt es nur am PC.');
+  desktop.openFreisteller();
+  status('🎬 Video-Freisteller wird geöffnet …');
+};
 $('avResetPos').onclick = () => {
   resetStageHeight();
   persona().avatar.stage = null;
@@ -6534,12 +6541,63 @@ async function bakeTransparentVideo(pose, clip, say, shouldStop = () => false, s
 
 const fmtSec = (t) => `${(+t).toFixed(1).replace('.', ',')} s`;
 
+// ---------------------------------------------------------------- Video-Freisteller (eigenes Fenster)
+// Videos freistellen, ohne den Assistenten zu starten: Video wählen → Abschnitt und Art wählen → als WebM mit
+// transparentem Hintergrund speichern. Die Datei lässt sich danach in der App als Video-Pose hinzufügen (wird so übernommen).
+function startFreisteller() {
+  Object.assign(state.settings, { handsFree: false, wakeOn: false, speak: false });
+  document.documentElement.classList.add('freisteller');
+  document.title = 'Video-Freisteller';
+  const box = document.createElement('div');
+  box.id = 'freiBox';
+  box.innerHTML = `
+    <div class="row" style="justify-content:space-between;-webkit-app-region:drag"><h2>🎬 Video-Freisteller</h2>
+      <span style="-webkit-app-region:no-drag"><button id="freiMin" title="Minimieren">–</button> <button id="freiQuit" title="Schließen">✕</button></span></div>
+    <p>Stellt ein Video frei (Person ohne Hintergrund) und speichert es als WebM mit transparentem Hintergrund – ohne den
+      Assistenten zu starten. Die fertige Datei fügst du in der App als Video-Pose hinzu (⚙ → Avatar), sie wird dort so übernommen.</p>
+    <button class="primary" id="freiPick">🎞 Video wählen …</button>
+    <input type="file" id="freiFile" accept="video/*" hidden />
+    <p class="hint" id="freiInfo"></p>`;
+  document.body.appendChild(box);
+  $('freiPick').onclick = () => $('freiFile').click();
+  $('freiMin').onclick = () => desktop.minimize?.();
+  $('freiQuit').onclick = () => desktop.quit?.();
+  $('freiFile').onchange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    $('freiInfo').textContent = 'Video wird geladen …';
+    try {
+      const video = await desktop.saveMedia(new Uint8Array(await file.arrayBuffer()), file.name.split('.').pop());
+      const pose = { id: newId(), name: file.name.replace(/\.[^.]+$/, ''), video, keyTol: 30, loop: false };
+      pose.cutMode = (await videoHasAlpha(video)) ? 'alpha' : (await isGreenScreen(video)) ? 'color' : 'ai';
+      if (pose.cutMode === 'alpha') {
+        $('freiInfo').textContent = 'Dieses Video ist schon freigestellt (hat Transparenz) – du kannst es direkt in der App verwenden.';
+        return;
+      }
+      $('freiInfo').textContent = '';
+      state.freiPose = pose;
+      openVideoTool(pose, { standalone: true });
+    } catch (err) {
+      $('freiInfo').textContent = `Video konnte nicht geladen werden: ${err.message}`;
+    }
+  };
+}
+function freiDone(target) {
+  // Arbeitsdateien des Freistellers wieder wegräumen (die fertige Datei liegt am gewählten Ort)
+  const p = state.freiPose;
+  if (p?.video) desktop.deleteMedia(p.video);
+  if (p?.mask) desktop.deleteMedia(p.mask);
+  state.freiPose = null;
+  $('freiInfo').textContent = target ? '✔ Gespeichert. Nächstes Video? Einfach wieder „Video wählen“.' : '✔ Fertig.';
+}
+
 /**
  * Video-Werkzeug für eine Video-Pose: Abschnitt wählen (nur ein Teil wird abgespielt), weitere Abschnitte
  * desselben Videos als eigene Posen anlegen (z. B. Nicken, Lachen, Nachdenken aus einer Aufnahme) oder ein
  * einzelnes Bild als Grundbild übernehmen – dann passen Licht, Größe und Position von Bild und Video zusammen.
  */
-function openVideoTool(pose, { onApply } = {}) {
+function openVideoTool(pose, { onApply, standalone = false } = {}) {
   document.getElementById('vtool')?.remove();
   const box = document.createElement('div');
   box.id = 'vtool';
@@ -6586,6 +6644,12 @@ function openVideoTool(pose, { onApply } = {}) {
     </div>`;
   document.body.appendChild(box);
   const q = (sel) => box.querySelector(sel);
+  // Video-Freisteller (eigenes Fenster): nur Abschnitt wählen und freigestellt speichern – keine Posen, kein Grundbild
+  if (standalone) {
+    for (const act of ['apply', 'newpose', 'still']) box.querySelector(`[data-act=${act}]`).hidden = true;
+    q('h3').textContent = '🎬 Video freistellen';
+    q('.vt-info').textContent = 'Abschnitt wählen (höchstens 15 s), Freistellung in der Vorschau prüfen, dann „Freigestellt speichern“.';
+  }
   const v = q('video');
   const pos = q('.vt-pos');
   const info = q('.vt-info');
@@ -6801,6 +6865,10 @@ function openVideoTool(pose, { onApply } = {}) {
       if (desktop.pickSaveTarget) {
         info.textContent = 'Wohin soll das Video gespeichert werden?';
         const r = await desktop.pickSaveTarget(fileName).catch((e) => ({ cancelled: true, message: e.message }));
+        if (r?.cancelled && standalone) {
+          info.textContent = 'Kein Speicherort gewählt – nichts gespeichert.';
+          return;
+        }
         if (r?.cancelled) {
           if (!confirm('Keinen Speicherort gewählt. Trotzdem freistellen? (Die Pose nutzt das Video dann nur in der App.)')) {
             info.textContent = 'Abgebrochen.';
@@ -6849,7 +6917,8 @@ function openVideoTool(pose, { onApply } = {}) {
         }
         baking = false;
         close();
-        status('Freigestelltes Video gespeichert – die Pose nutzt es jetzt direkt.');
+        if (standalone) freiDone(target);
+        else status('Freigestelltes Video gespeichert – die Pose nutzt es jetzt direkt.');
       } catch (e) {
         const stopped = !baking;
         baking = false;
@@ -14083,6 +14152,7 @@ window.__app = {
   checkPower: () => checkPower(),
   currentPlace: () => currentPlace(),
   buildMessages: () => buildMessages(),
+  startFreisteller: () => startFreisteller(),
 };
 
 init().then(() => {
@@ -14104,6 +14174,8 @@ init().then(() => {
     const r = safely(`Start ${name}`, fn);
     r?.catch?.((e) => logEv('FEHLER', `Start ${name}: ${String(e?.message ?? e).slice(0, 200)}`));
   };
+  // Video-Freisteller (eigenes Fenster, PC): nur das Werkzeug – kein Zuhören, keine KI, kein Abgleich
+  if (FREISTELLER) return startFreisteller();
   if (MOBILE) step('Bild-im-Bild', () => desktop.pipSetEnabled?.(state.settings.pipOnLeave));
   step('Handy', startPhoneFeatures);
   step('Büro', startOffice);

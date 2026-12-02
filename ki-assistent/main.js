@@ -36,8 +36,16 @@ const EDITION = process.env.KI_EDITION || require('./package.json').edition || '
 const BETA = require('./package.json').kanal === 'beta';
 const APP_NAME = (EDITION === 'lokal' ? 'KI-Assistent' : 'KI-Assistent Cloud') + (BETA ? ' Beta' : '');
 app.setName(APP_NAME);
-app.setPath('userData', path.join(app.getPath('appData'), APP_NAME));
+// Video-Freisteller (Start mit --freisteller): eigener Datenordner – läuft neben der App, ohne sich mit ihr zu stören
+const FREISTELLER = process.argv.includes('--freisteller');
+app.setPath('userData', path.join(app.getPath('appData'), APP_NAME + (FREISTELLER ? ' Freisteller' : '')));
 ipcMain.on('app:edition', (e) => (e.returnValue = EDITION));
+// aus der App heraus den Freisteller öffnen (eigener Prozess)
+ipcMain.handle('freisteller:open', () => {
+  const { spawn } = require('child_process');
+  const args = app.isPackaged ? ['--freisteller'] : [app.getAppPath(), '--freisteller'];
+  spawn(process.execPath, args, { detached: true, stdio: 'ignore' }).unref();
+});
 
 // ---------------------------------------------------------------- Bereiche: Dienstlich / Privat
 // Jeder Bereich hat eigene Personas, Chats, Gedächtnis, Schlüssel und Google-Verbindung. Dienstlich liegt wie
@@ -845,7 +853,12 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
-  win.loadURL('app://local/index.html');
+  if (FREISTELLER) {
+    win.setTitle('Video-Freisteller');
+    win.setSize(820, 820);
+    win.center();
+  }
+  win.loadURL(`app://local/index.html${FREISTELLER ? '?freisteller=1' : ''}`);
 
   win.on('close', (e) => {
     patchData({ window: win.getBounds() });
@@ -1147,6 +1160,25 @@ app.whenReady().then(() => {
   });
 
   createWindow();
+  // Video-Freisteller: nur das Fenster – keine Tastenkürzel, keine Helfer
+  if (FREISTELLER) return;
+  // Freisteller ohne Assistent starten: Eintrag im Startmenü-Kontextmenü (Rechtsklick aufs Symbol) und einmalig eine
+  // Verknüpfung auf dem Desktop
+  if (process.platform === 'win32' && !SMOKE) {
+    try {
+      app.setUserTasks([
+        { program: process.execPath, arguments: '--freisteller', iconPath: process.execPath, iconIndex: 0, title: 'Video-Freisteller', description: 'Videos freistellen, ohne den Assistenten zu starten' },
+      ]);
+      const lnk = path.join(app.getPath('desktop'), `${APP_NAME} – Video-Freisteller.lnk`);
+      const flag = path.join(app.getPath('userData'), 'freisteller-verknuepfung');
+      if (!fs.existsSync(flag)) {
+        shell.writeShortcutLink(lnk, 'create', { target: process.execPath, args: '--freisteller', description: 'Videos freistellen, ohne den Assistenten zu starten', icon: process.execPath, iconIndex: 0 });
+        fs.writeFileSync(flag, String(Date.now()));
+      }
+    } catch (e) {
+      console.warn('Freisteller-Verknüpfung', e);
+    }
+  }
   // Windows-Helfer für Strg+Alt+K / Diktat schon vorwärmen, damit der erste Aufruf sofort klappt
   if (process.platform === 'win32') setTimeout(() => helperCmd('STATE').catch(() => {}), 4000);
 
