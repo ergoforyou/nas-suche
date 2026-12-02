@@ -4212,7 +4212,12 @@ const b91 = await page.evaluate(async () => {
   app.state.settings.nas = { url: 'https://jens.quickconnect.to/home/ki-assistent', user: 'ki', auto: true };
   const t1 = await app.nasTest();
   out.test = t1.ok && t1.lines.some((l) => /Schreiben/.test(l)) && t1.lines.some((l) => /Lesen/.test(l)) && ![...files.keys()].some((k) => /verbindungstest/.test(k));
-  await app.nasSync({ manual: true });
+  // ein noch laufender Abgleich oder eine Antwort aus einem früheren Test kann den ersten Versuch überspringen lassen
+  for (let k = 0; k < 20 && !files.has('stand.json'); k++) {
+    app.state.busy = false;
+    await app.nasSync({ manual: true });
+    if (!files.has('stand.json')) await new Promise((r) => setTimeout(r, 300));
+  }
   out.synced = files.has('stand.json');
   // das andere Gerät legt etwas Neues ab → der Kurz-Check merkt es und gleicht ab
   const before = app.logLines().length;
