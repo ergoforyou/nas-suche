@@ -539,6 +539,14 @@ function voiceRoute(on) {
 let callSupported = null;
 function callWay() {
   if (!MOBILE || state.settings.anrufModus === false || state.settings.btHeadset === false) return false;
+  // läuft der Gesprächsweg schon (Mikrofon im Android-Teil offen, Anruf gewollt): dabei bleiben – nicht wegen eines
+  // kurz fehlenden Gerätenamens aufs Browser-Mikrofon wechseln (jedes Umschalten verschluckt Satzanfänge)
+  if (stt.stream?.native) {
+    try {
+      const c = JSON.parse(window.KIDevice?.callState?.() || '{}');
+      if (c.active || c.wanted) return true;
+    } catch {}
+  }
   if (!state.routeOn || !(state.voiceDevice || state.audio?.comm)) return false;
   if (callSupported == null) {
     try {
@@ -550,6 +558,7 @@ function callWay() {
   return callSupported;
 }
 stt.useNative = callWay;
+stt.onNative = (on) => logEv('AUDIO', on ? 'Mikrofon über den Gesprächsweg (Android) offen' : 'Mikrofon über den Gesprächsweg zu');
 tts.useNative = callWay;
 window.__kiCall = (what) => {
   logEv('AUDIO', `Gesprächsweg: ${what}`);

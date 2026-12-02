@@ -626,6 +626,7 @@ public class MainActivity extends BridgeActivity {
                 boolean lost = d == null || d.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE || d.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
                 if (voiceWanted && lost && hasVoiceDevice(am)) retryRoute();
                 else if (!lost) routeRetries = 0;
+                if (KICall.micOn) KICall.micFollowRoute(); // Mikrofon im Android-Teil zieht mit aufs neue Gerät
                 notifyAudio();
             };
             am.addOnCommunicationDeviceChangedListener(getMainExecutor(), commCallback);
@@ -1340,6 +1341,12 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void callPlayStop() {
             KICall.playStop();
+        }
+
+        /** Stimme kurz anhalten (jemand redet dazwischen) bzw. weiter. */
+        @JavascriptInterface
+        public void callPlayPause(boolean pause) {
+            KICall.playPause(pause);
         }
 
         /** Was gerade als Mikrofon/Ton aktiv ist (JSON: comm, bt, media, call, wanted). */

@@ -97,8 +97,27 @@ final class KICall {
         active = false;
     }
 
+    /**
+     * Mikrofon neu öffnen, wenn der Ton das Gerät wechselt (Anruf steht, Bluetooth übernimmt): ein schon laufendes
+     * AudioRecord zieht nicht immer mit und nähme sonst weiter vom Handy auf oder bliebe stumm.
+     */
+    private static final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final Runnable remic = () -> {
+        MainActivity a = act();
+        if (!micOn || a == null) return;
+        Log.i(TAG, "Mikrofon (Anruf) neu – Ton hat das Gerät gewechselt");
+        micStop();
+        micStart(a);
+        a.runJs("window.__kiCall && window.__kiCall('mikrofon-neu')");
+    };
+    static void micFollowRoute() {
+        h.removeCallbacks(remic);
+        h.postDelayed(remic, 400);
+    }
+
     static void onActive() {
         active = true;
+        micFollowRoute();
         MainActivity a = act();
         if (a != null) {
             a.runJs("window.__kiCall && window.__kiCall('aktiv')");
@@ -130,6 +149,7 @@ final class KICall {
         route = r == CallAudioState.ROUTE_BLUETOOTH ? "bluetooth" : r == CallAudioState.ROUTE_WIRED_HEADSET ? "kabel"
             : r == CallAudioState.ROUTE_SPEAKER ? "lautsprecher" : "hoermuschel";
         Log.i(TAG, "Anruf-Ton über " + route);
+        micFollowRoute();
         MainActivity a = act();
         if (a != null) a.runJs("window.__kiCall && window.__kiCall('weg:" + route + "')");
     }
@@ -137,7 +157,7 @@ final class KICall {
     // ---------------------------------------------------------------- Mikrofon
     private static AudioRecord rec;
     private static Thread micThread;
-    private static volatile boolean micOn;
+    static volatile boolean micOn;
 
     /** Mikrofon öffnen (Sprachkommunikation – nimmt das Headset/Auto, sobald es Sprechgerät ist). */
     static synchronized boolean micStart(Context c) {
@@ -214,7 +234,7 @@ final class KICall {
                         .setBufferSizeInBytes(Math.max(min, rate / 5)).setTransferMode(AudioTrack.MODE_STREAM).build();
                     trackRate = rate;
                 }
-                if (track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) track.play();
+                if (!held && track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) track.play();
                 // in kleinen Stücken schreiben, damit Abbrechen (Dazwischenreden) sofort greift
                 int step = rate / 10 * 2;
                 for (int off = 0; off < pcm.length && gen == playGen; off += step) {
@@ -226,9 +246,22 @@ final class KICall {
         });
     }
 
+    /** Kurz anhalten (pause=true) bzw. dort weiter, wo angehalten wurde. */
+    private static volatile boolean held;
+    static void playPause(boolean pause) {
+        held = pause;
+        AudioTrack t = track;
+        if (t == null) return;
+        try {
+            if (pause) t.pause();
+            else t.play();
+        } catch (Exception ignored) {}
+    }
+
     /** Sprechen sofort abbrechen (Dazwischenreden). */
     static void playStop() {
         playGen++;
+        held = false;
         AudioTrack t = track;
         if (t == null) return;
         try {

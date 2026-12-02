@@ -44,6 +44,7 @@ export class SpeechInput {
         globalThis.KIDevice?.callMicStop?.();
       } catch {}
       if (globalThis.__kiPcmSink === this) globalThis.__kiPcmSink = null;
+      this.onNative?.(false);
     }
     this.stream?.getTracks().forEach((t) => t.stop());
     this.ctx?.close().catch(() => {});
@@ -180,6 +181,7 @@ export class SpeechInput {
       sink.handleAudio(f);
     };
     this.zeroMs = 0;
+    this.onNative?.(true);
     this.activeLabel = 'Gesprächsweg (Headset/Auto)';
     this.activeId = 'native';
     this.onMicActive?.(this.activeLabel, false);

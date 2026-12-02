@@ -422,12 +422,18 @@ export class SpeechOutput {
     this.held = true;
     this.ctx?.suspend().catch(() => {});
     globalThis.speechSynthesis?.pause();
+    try {
+      if (this.useNative?.()) globalThis.KIDevice?.callPlayPause?.(true);
+    } catch {}
   }
   release() {
     if (!this.held) return;
     this.held = false;
     this.ctx?.resume().catch(() => {});
     globalThis.speechSynthesis?.resume();
+    try {
+      if (this.useNative?.()) globalThis.KIDevice?.callPlayPause?.(false);
+    } catch {}
   }
 
   /** Satz über den Gesprächsweg (Android, Anruf) abspielen: als 16-Bit-PCM mit höchstens 24 kHz. false = ging nicht. */
