@@ -104,7 +104,7 @@ final class KICall {
     private static final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
     private static final Runnable remic = () -> {
         MainActivity a = act();
-        if (!micOn || a == null) return;
+        if (!KICall.micOn || a == null) return;
         Log.i(TAG, "Mikrofon (Anruf) neu – Ton hat das Gerät gewechselt");
         micStop();
         micStart(a);
